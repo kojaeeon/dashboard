@@ -1,0 +1,18 @@
+{
+  "fields": {
+    "TITLE": "대시보드 테스트 결과 보고서",
+    "PROJECT": "dashboard 예제 프로젝트",
+    "AUTHOR": "홍길동",
+    "REPORT_DATE": "2026-11-29",
+    "RESULT": "3건 실행 / 3건 성공 / 0건 실패 (예제 데이터)",
+    "SUMMARY": "1. 로그인 화면을 열었습니다.\n2. 조회 조건을 입력하고 검색을 실행했습니다.\n3. 결과 목록이 표시되는 것을 확인했습니다.",
+    "NOTES": "첨부 화면은 예제 코드가 생성한 가상 화면입니다.\n실제 사용 시 작업 내용과 스크린샷 경로를 변경하세요."
+  },
+  "images": {
+    "SCREENSHOT": {
+      "path": "sample_screenshot.png",
+      "max_width_cm": 17.6,
+      "max_height_cm": 8.2
+    }
+  }
+}
