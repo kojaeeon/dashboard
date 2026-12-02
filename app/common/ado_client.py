@@ -41,6 +41,10 @@ class AdoClient:
         await self._client.aclose()
 
     async def request(self, method, path, **kwargs):
+        response = await self._response(method, path, **kwargs)
+        return self._json(response)
+
+    async def _response(self, method, path, **kwargs):
         if path.startswith('/') or '..' in path or '://' in path:
             raise ValueError('Use a relative API path')
         params = dict(kwargs.pop('params', {}) or {})
@@ -48,11 +52,52 @@ class AdoClient:
         try:
             response = await self._client.request(method, path, params=params, **kwargs)
             response.raise_for_status()
-            return response.json()
+            return response
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(f'ADO 요청 실패 (HTTP {exc.response.status_code})') from None
         except httpx.RequestError:
             raise RuntimeError('ADO 서버에 연결할 수 없습니다. URL과 네트워크를 확인하세요.') from None
+
+    @staticmethod
+    def _json(response):
+        try:
+            return response.json()
+        except ValueError:
+            raise RuntimeError('ADO 서버가 올바른 JSON 응답을 반환하지 않았습니다.') from None
+
+    async def list_pipeline_builds(self, definition_id, *, branch='', finished_since=None):
+        params = {'definitions': definition_id, '$top': 30, 'queryOrder': 'queueTimeDescending'}
+        if branch:
+            params['branchName'] = branch
+        if finished_since:
+            params.update(statusFilter='completed', minTime=finished_since, queryOrder='finishTimeAscending')
+
+        builds = []
+        tokens = set()
+        while True:
+            response = await self._response('GET', 'build/builds', params=params)
+            builds.extend(self._json(response).get('value', []))
+            token = response.headers.get('x-ms-continuationtoken')
+            if not finished_since or not token:
+                return builds
+            if token in tokens:
+                raise RuntimeError('ADO 빌드 목록의 페이지 토큰이 반복되었습니다.')
+            tokens.add(token)
+            params['continuationToken'] = token
+
+    async def build_timeline(self, build_id):
+        result = await self.request('GET', f'build/builds/{int(build_id)}/timeline')
+        return result.get('records', [])
+
+    async def build_log(self, build_id, log_id):
+        path = f'build/builds/{int(build_id)}/logs'
+        logs = await self.request('GET', path)
+        log = next((item for item in logs.get('value', []) if item.get('id') == log_id), {})
+        start = max(0, (log.get('lineCount') or 0) - 120)
+        response = await self._response('GET', f'{path}/{int(log_id)}',
+                                        params={'startLine': start, 'endLine': start + 119},
+                                        headers={'Accept': 'text/plain'})
+        return response.text
 
     async def query_wiql(self, query):
         return await asyncio.to_thread(self.query_wiql2, query)
