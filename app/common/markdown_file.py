@@ -1,6 +1,7 @@
 """Round-trip local Markdown without losing its encoding or newline style."""
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -9,6 +10,14 @@ from app.testing.report_store import replace_with_retry
 
 def normalize_newlines(content):
     return content.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def split_frontmatter(content: str) -> tuple[str | None, str]:
+    content = content.lstrip('\ufeff')
+    match = re.match(r'\A---[ \t]*\r?\n(?:(.*?)\r?\n)??(?:---|\.\.\.)[ \t]*(?:\r?\n|$)', content, re.S)
+    if match:
+        return match.group(1) or '', content[match.end():]
+    return None, content
 
 
 @dataclass

@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 from nicegui import ui
 
+from app.common.markdown_file import split_frontmatter
+
 FULLSCREEN_SCRIPT = (Path(__file__).parent / 'mermaid_fullscreen.js').read_text(encoding='utf-8')
 
 
@@ -111,13 +113,10 @@ class MarkdownViewer:
     @classmethod
     def render(cls, content, theme='default', *, for_print=False):
         with ui.column().classes('w-full gap-4') as container:
-            content = content.lstrip('\ufeff')
-            frontmatter = re.match(r'\A---[ \t]*\r?\n(?:(.*?)\r?\n)??(?:---|\.\.\.)[ \t]*(?:\r?\n|$)', content, re.S)
-            if frontmatter:
-                if not for_print:
-                    with ui.expansion('Frontmatter', icon='data_object').classes('w-full'):
-                        cls.code_block(frontmatter.group(1) or '', 'yaml')
-                content = content[frontmatter.end():]
+            frontmatter, content = split_frontmatter(content)
+            if frontmatter is not None and not for_print:
+                with ui.expansion('Frontmatter', icon='data_object').classes('w-full'):
+                    cls.code_block(frontmatter, 'yaml')
             for kind, source in cls.blocks(content, split_code=True):
                 if kind == 'mermaid':
                     MermaidRenderer.render(source, theme, show_controls=not for_print)

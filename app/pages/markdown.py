@@ -1,12 +1,14 @@
 """MD menu: local library, editor, preview, index and navigation."""
 import json
+import re
 from pathlib import Path
-from nicegui import ui
+from nicegui import run, ui
 from app.common.database import Database, LAST_MARKDOWN_DOCUMENT
 from app.common.markdown_viewer import MarkdownViewer, MermaidRenderer
 from app.common.local_library import local_library
 from app.common.document_index import headings
 from app.common.markdown_file import MarkdownFile, normalize_newlines
+from app.common.markdown_odt import markdown_to_odt
 
 SAMPLE_PATH = Path(__file__).resolve().parents[2] / 'examples' / 'main-test.md'
 SAMPLE = SAMPLE_PATH.read_text(encoding='utf-8')
@@ -150,6 +152,30 @@ def render(db: Database):
                         print_button.enable()
 
                 print_button = ui.button('PDF 출력', icon='picture_as_pdf', on_click=print_document).props('outline')
+
+                async def export_odt():
+                    if not odt_button.enabled:
+                        return
+                    odt_button.disable()
+                    generation = state['generation']
+                    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', title.value or '').strip(' .') or '문서'
+                    try:
+                        content = await editor_snapshot()
+                        if not isinstance(content, str) or generation != state['generation']:
+                            raise ValueError('현재 문서를 확인한 뒤 다시 ODT 내보내기를 해 주세요.')
+                        payload = await run.io_bound(markdown_to_odt, content)
+                        if generation != state['generation']:
+                            raise ValueError('문서가 전환되었습니다. 현재 문서를 다시 내보내 주세요.')
+                        ui.download.content(payload, filename=f'{name}.odt',
+                                            media_type='application/vnd.oasis.opendocument.text')
+                    except ValueError as exc:
+                        ui.notify(str(exc), type='warning')
+                    except TimeoutError:
+                        ui.notify('ODT 출력 준비 시간이 초과되었습니다. 다시 시도해 주세요.', type='warning')
+                    finally:
+                        odt_button.enable()
+
+                odt_button = ui.button('ODT 내보내기', icon='download', on_click=export_odt).props('outline')
 
                 async def delete_document():
                     if state['document_id'] is None:

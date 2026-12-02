@@ -165,6 +165,44 @@ async def test_markdown_pdf_renders_latest_body_without_saving(user, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_markdown_odt_downloads_current_editor_without_saving(user, tmp_path, monkeypatch):
+    import asyncio
+    from io import BytesIO
+
+    from odf import teletype
+    from odf.opendocument import load
+    from odf.text import H
+
+    from app.pages.markdown import render
+
+    db = Database(str(tmp_path / 'odt.db'))
+    downloads = []
+
+    @ui.page('/markdown-odt')
+    def markdown_odt():
+        render(db)
+
+    def capture_download(content, *, filename, media_type):
+        downloads.append((content, filename, media_type))
+
+    monkeypatch.setattr(ui.download, 'content', capture_download)
+    user.javascript_rules[re.compile(r'.*markdown-save-snapshot.*')] = lambda _: '# 저장 전 제목\n## 하위 제목'
+    await user.open('/markdown-odt')
+    user.find('ODT 내보내기').click()
+    for _ in range(100):
+        if downloads:
+            break
+        await asyncio.sleep(.01)
+
+    [(content, filename, media_type)] = downloads
+    assert filename == '시작하기.odt'
+    assert media_type == 'application/vnd.oasis.opendocument.text'
+    doc = load(BytesIO(content))
+    assert [teletype.extractText(h) for h in doc.text.getElementsByType(H)] == ['저장 전 제목', '하위 제목']
+    assert db.list('documents') == []
+
+
+@pytest.mark.asyncio
 async def test_local_edit_saves_original_file_from_live_editor(user, tmp_path):
     from app.pages.markdown import render
     folder = tmp_path / 'docs'
