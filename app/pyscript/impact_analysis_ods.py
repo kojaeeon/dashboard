@@ -1,7 +1,7 @@
 # 영향도분석 ODS 생성
 
 from datetime import datetime, timedelta, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from odf import teletype
@@ -10,6 +10,7 @@ from odf.table import DatabaseRange, Table, TableCell, TableRow
 from odf.text import P
 
 from app.backup.manifest import parse_manifest, relative_path
+from app.backup.planner import resolve_from
 
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -50,20 +51,22 @@ def run():
     if not manifest.files:
         raise ValueError('백업 MD의 files에 source 경로를 작성하세요.')
 
+    project_root = resolve_from(SOURCE_MD.parent, manifest.project.root)
     summary = []
     details = []
     for entry in manifest.files:
-        source = relative_path(entry.source)
-        name = PurePosixPath(source).name
-        summary.append((name,))
-        details.append((name, '수정', f'/{source}', entry.description or ''))
+        source = project_root / relative_path(entry.source)
+        summary.append((source.name,))
+        details.append((source.name, '수정', str(source), entry.description or ''))
 
     document = load(str(TEMPLATE))
     sheets = {sheet.getAttribute('name'): sheet for sheet in document.spreadsheet.getElementsByType(Table)}
     _fill_rows(sheets['영향도분석'], summary)
     _fill_rows(sheets['상세'], details)
-    detail_filter = document.spreadsheet.getElementsByType(DatabaseRange)[0]
-    detail_filter.setAttribute('targetrangeaddress', f"$'상세'.$A$1:$D${len(details) + 1}")
+    for filter_range in document.spreadsheet.getElementsByType(DatabaseRange):
+        address = filter_range.getAttribute('targetrangeaddress') or ''
+        if address.startswith(("$'상세'.", '$상세.', "'상세'.", '상세.')):
+            filter_range.setAttribute('targetrangeaddress', f"$'상세'.$A$1:$D${len(details) + 1}")
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(KST).strftime('%Y%m%d_%H%M%S_%f')
@@ -73,3 +76,7 @@ def run():
         document.save(str(staged), addsuffix=False)
         staged.replace(output)
     print(f'{len(details)}개 파일 · {output}')
+
+
+if __name__ == '__main__':
+    run()
