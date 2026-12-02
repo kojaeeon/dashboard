@@ -187,3 +187,57 @@ async def test_ui_previews_and_runs_sqlite_scenario(user, tmp_path, monkeypatch)
     await user.should_see('실행 준비 중 · sqlite-run', retries=30)
     assert starts == [saved]
     assert db.list('documents')[0]['content'] == saved
+
+
+@pytest.mark.asyncio
+async def test_ui_registers_local_folder_and_runs_selected_md(user, tmp_path, monkeypatch):
+    from nicegui import ui
+    from app.common.database import Database
+    from app.pages import ui_test
+
+    folder = tmp_path / 'local-scenarios'
+    folder.mkdir()
+    path = folder / 'checkout.markdown'
+    content = '---\ntitle: 로컬 결제 테스트\nstep:\n  - action: screenshot\n---\n\n사용자 메모\n'
+    path.write_text(content, encoding='utf-8-sig')
+    (folder / 'ignored.txt').write_text(content, encoding='utf-8')
+    db = Database(str(tmp_path / 'ui.db'))
+    starts = []
+
+    def start(self, markdown, url, headed, config):
+        starts.append(markdown)
+        self.output = tmp_path / 'run'
+        return 'local-run'
+
+    monkeypatch.setattr(ui_test.UITestRun, 'start', start)
+
+    @ui.page('/local-scenario')
+    def page():
+        ui_test.render(db)
+
+    await user.open('/local-scenario')
+    user.find(kind=ui.input, content='폴더 경로').type(str(folder))
+    user.find(kind=ui.button, content='폴더 등록').click()
+    assert [item['path'] for item in db.folders()] == [str(folder.resolve())]
+    picker = next(iter(user.find(kind=ui.select, content='시나리오 선택').elements))
+    assert str(path) in picker.options
+
+    await user.open('/local-scenario')
+    user.find(kind=ui.expansion, content='local-scenarios').click()
+    await user.should_not_see('ignored.txt')
+    user.find(kind=ui.button, content='checkout.markdown').click()
+    await user.should_see('로컬 결제 테스트')
+    picker = next(iter(user.find(kind=ui.select, content='시나리오 선택').elements))
+    assert picker.value == str(path)
+    user.find(kind=ui.button, content='등록 해제').click()
+    await user.should_see('시나리오를 다시 선택하세요.')
+    await user.should_not_see('로컬 결제 테스트')
+    assert path.is_file()
+    user.find(kind=ui.input, content='폴더 경로').type(str(folder))
+    user.find(kind=ui.button, content='폴더 등록').click()
+    user.find(kind=ui.expansion, content='local-scenarios').click()
+    user.find(kind=ui.button, content='checkout.markdown').click()
+    user.find(kind=ui.button, content='테스트 실행').click()
+    await user.should_see('실행 준비 중 · local-run', retries=30)
+    assert starts == [content]
+    assert path.read_bytes().startswith(b'\xef\xbb\xbf')

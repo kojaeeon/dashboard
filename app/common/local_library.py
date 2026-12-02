@@ -12,7 +12,7 @@ def markdown_files(folder):
                   key=lambda p: str(p).casefold())
 
 
-def local_library(db, on_open):
+def local_library(db, on_open, *, on_refresh=None):
     ui.separator()
     ui.label('로컬 폴더').classes('text-lg font-semibold')
     path_input = ui.input('폴더 경로', placeholder='C:\\문서\\Markdown').classes('w-full')
@@ -24,11 +24,11 @@ def local_library(db, on_open):
             ui.notify(str(exc), type='warning')
             return
         path_input.set_value('')
-        listing.refresh()
+        refresh()
 
     with ui.row().classes('items-center'):
         ui.button('폴더 등록', icon='create_new_folder', on_click=register)
-        ui.button(icon='refresh', on_click=lambda: listing.refresh()).props(
+        ui.button(icon='refresh', on_click=lambda: refresh()).props(
             'flat round aria-label="폴더 목록 새로고침"').tooltip('폴더 목록 새로고침')
 
     @ui.refreshable
@@ -55,6 +55,11 @@ def local_library(db, on_open):
 
     def remove(folder_id):
         db.remove_folder(folder_id)
+        refresh()
+
+    def refresh():
         listing.refresh()
+        if on_refresh is not None:
+            on_refresh()
 
     listing()

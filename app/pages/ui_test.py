@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from nicegui import run, ui
-from app.common.local_library import markdown_files
+from app.common.local_library import local_library, markdown_files
 from app.testing.runner import ROOT, UITestRun
 from app.testing.scenario import BrowserConfig, effective_browser, parse_browser_config, parse_scenario, scenario_preview
 
@@ -65,6 +65,9 @@ def render(db):
         if options != file_select.options:
             value = file_select.value
             file_select.set_options(options, value=value if value in options else None)
+            if value is not None and value not in options:
+                apply_source('')
+                message.set_text('시나리오를 다시 선택하세요.')
 
     def sync_browser(scenario):
         config = effective_browser(scenario.browser, browser_override)
@@ -100,6 +103,12 @@ def render(db):
         if value is not None and value not in options:
             options[value] = browser_select.options[value]
         browser_select.set_options(options, value=value)
+
+    def refresh_folder_options():
+        if not file_select.enabled:
+            return
+        refresh_scenario_documents()
+        refresh_browser_files()
 
     def load_browser(path):
         nonlocal saved_browser, browser_error
@@ -157,6 +166,7 @@ def render(db):
         except (ValueError, TypeError) as exc:
             plan.rows = []
             plan.update()
+            scenario_title.set_text('')
             message.set_text(str(exc))
             return None
 
@@ -180,7 +190,6 @@ def render(db):
                 document = next((doc for doc in db.list('documents') if doc['id'] == selection), None)
                 if document is None:
                     refresh_scenario_documents()
-                    apply_source('')
                     raise ValueError('저장 문서를 찾을 수 없습니다.')
                 apply_source(document['content'])
                 return
@@ -189,7 +198,19 @@ def render(db):
                 raise ValueError('2MB 이하 파일만 지원합니다.')
             apply_source(selected.read_text(encoding='utf-8-sig'))
         except (OSError, UnicodeError, ValueError) as exc:
+            apply_source('')
+            message.set_text(str(exc))
             ui.notify(str(exc), type='warning')
+
+    def open_local_source(path):
+        if session.running or not file_select.enabled:
+            return
+        refresh_scenario_documents()
+        selection = str(path)
+        if selection == file_select.value:
+            load_source(selection)
+        elif selection in file_select.options:
+            file_select.set_value(selection)
 
     async def upload(e):
         if session.running:
@@ -197,7 +218,10 @@ def render(db):
         try:
             if e.file.size() > 2 * 1024 * 1024:
                 raise ValueError('2MB 이하 파일만 지원합니다.')
-            apply_source((await e.file.read()).decode('utf-8-sig'))
+            content = (await e.file.read()).decode('utf-8-sig')
+            if file_select.enabled:
+                file_select.set_value(None)
+                apply_source(content)
         except (UnicodeError, ValueError) as exc:
             ui.notify(str(exc), type='warning')
 
@@ -212,6 +236,7 @@ def render(db):
                     'flat round aria-label="시나리오 문서 목록 갱신"').mark('ui-test-scenario-refresh')
             uploader = ui.upload(label='시나리오 MD 불러오기', on_upload=upload, auto_upload=True,
                                  max_file_size=2 * 1024 * 1024).props('accept=.md,.markdown').classes('w-full')
+            local_library(db, open_local_source, on_refresh=refresh_folder_options)
             source_preview = ui.code('', language='yaml').classes('w-full h-[480px]').mark('ui-test-scenario-preview')
             with ui.row().classes('items-center'):
                 ui.button('단계 확인', icon='checklist', on_click=validate).props('flat')
