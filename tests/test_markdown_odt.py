@@ -1,13 +1,15 @@
+from base64 import b64decode
 from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
 from odf import teletype
+from odf.draw import Image
 from odf.opendocument import load
 from odf.table import Table
-from odf.text import H, OutlineLevelStyle
+from odf.text import H, OutlineLevelStyle, P, Span
 
-from app.common.markdown_odt import markdown_to_odt
+from app.common.markdown_odt import markdown_to_odt, odt_mermaid_sources
 
 
 def test_odt_uses_native_outline_numbering_and_keeps_body():
@@ -40,3 +42,24 @@ def test_odt_uses_native_outline_numbering_and_keeps_body():
 def test_odt_rejects_empty_body(source):
     with pytest.raises(ValueError, match='본문이 없습니다'):
         markdown_to_odt(source)
+
+
+def test_odt_embeds_each_mermaid_and_keeps_styled_code_as_text():
+    png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6X1N7sAAAAASUVORK5CYII='
+    source = ('# 흐름도\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n'
+              '```sql\nSELECT id\n  FROM customers;\n```\n\n'
+              '```Mermaid\nflowchart TD\nC --> D\n```\n')
+    assert odt_mermaid_sources(source) == ['flowchart LR\nA --> B\n', 'flowchart TD\nC --> D\n']
+    payload = markdown_to_odt(source, (png, None))
+    doc = load(BytesIO(payload))
+    [picture] = doc.text.getElementsByType(Image)
+    with ZipFile(BytesIO(payload)) as archive:
+        assert archive.read(picture.getAttribute('href')) == b64decode(png)
+
+    [code] = [p for p in doc.text.getElementsByType(P) if p.getAttribute('stylename') == 'MarkdownCodeBlock']
+    [label] = code.getElementsByType(Span)
+    assert teletype.extractText(label) == 'SQL'
+    assert 'SELECT id' in teletype.extractText(code)
+    assert '  FROM customers;' in teletype.extractText(code)
+    assert '흐름도를 렌더링할 수 없습니다' in teletype.extractText(doc.text)
+    assert 'flowchart' not in teletype.extractText(doc.text)

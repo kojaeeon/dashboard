@@ -1,10 +1,13 @@
 """Convert Markdown into editable ODT paragraphs, tables, and numbered headings."""
+from base64 import b64decode
 from io import BytesIO
 import re
+from struct import unpack_from
 
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 from odf import teletype
+from odf.draw import Frame, Image
 from odf.namespaces import TEXTNS
 from odf.opendocument import OpenDocumentText
 from odf.style import (
@@ -52,8 +55,15 @@ def _add_styles(document):
     add_style('MarkdownItalic', 'text', properties={'fontstyle': 'italic', 'fontstyleasian': 'italic'})
     add_style('MarkdownStrike', 'text', properties={'textlinethroughstyle': 'solid'})
     add_style('MarkdownCode', 'text', properties={'fontfamily': 'monospace'})
-    add_style('MarkdownCodeBlock', 'paragraph', paragraph={'marginleft': '0.4cm'},
-              properties={'fontfamily': 'monospace'})
+    add_style('MarkdownCodeBlock', 'paragraph',
+              paragraph={'backgroundcolor': '#f3f5f8', 'border': '0.02cm solid #d6dce4', 'padding': '0.28cm',
+                         'margintop': '0.16cm', 'marginbottom': '0.22cm', 'lineheight': '130%'},
+              properties={'fontfamily': 'DejaVu Sans Mono', 'fontsize': '9pt', 'color': '#26364b'})
+    add_style('MarkdownCodeLabel', 'text',
+              properties={'fontfamily': 'Liberation Sans', 'fontweight': 'bold',
+                          'fontsize': '8pt', 'color': '#40587a'})
+    add_style('MarkdownDiagram', 'paragraph',
+              paragraph={'textalign': 'center', 'margintop': '0.18cm', 'marginbottom': '0.22cm'})
     add_style('MarkdownRule', 'paragraph', paragraph={'borderbottom': '0.03cm solid #999999'})
     add_style('MarkdownQuote', 'paragraph', paragraph={'marginleft': '0.5cm'})
     for name, level_style, attributes in (
@@ -132,7 +142,45 @@ def _table(parent, node):
     parent.addElement(table)
 
 
-def _blocks(parent, nodes, *, quoted=False):
+def _language(node):
+    return next(iter(node.info.split()), '').lower() if node.type == 'fence' else ''
+
+
+def _code_block(node):
+    paragraph = P(stylename='MarkdownCodeBlock')
+    language = _language(node)
+    if language:
+        label = Span(stylename='MarkdownCodeLabel')
+        teletype.addTextToElement(label, language.upper())
+        paragraph.addElement(label)
+        paragraph.addElement(LineBreak())
+    for index, line in enumerate(node.content.removesuffix('\n').split('\n')):
+        if index:
+            paragraph.addElement(LineBreak())
+        teletype.addTextToElement(paragraph, line)
+    return paragraph
+
+
+def _diagram(document, encoded):
+    if isinstance(encoded, str):
+        try:
+            data = b64decode(encoded, validate=True)
+        except ValueError:
+            data = b''
+        if len(data) >= 24 and data.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'):
+            width, height = unpack_from('>II', data, 16)
+            if width and height:
+                scale = min(16 / width, 20 / height, 1 / 65)
+                frame = Frame(anchortype='as-char', width=f'{width * scale:.3f}cm', height=f'{height * scale:.3f}cm')
+                url = document.addPictureFromString(data, 'image/png')
+                frame.addElement(Image(href=url, type='simple', show='embed', actuate='onLoad'))
+                paragraph = P(stylename='MarkdownDiagram')
+                paragraph.addElement(frame)
+                return paragraph
+    return P(text='흐름도를 렌더링할 수 없습니다. MD 미리보기에서 Mermaid 문법을 확인해 주세요.')
+
+
+def _blocks(document, parent, nodes, diagrams, *, quoted=False):
     for node in nodes:
         if node.type == 'heading':
             level = int(node.tag[1:])
@@ -144,37 +192,46 @@ def _blocks(parent, nodes, *, quoted=False):
             _inline(paragraph, node.children)
             parent.addElement(paragraph)
         elif node.type in {'fence', 'code_block'}:
-            for line in node.content.removesuffix('\n').split('\n'):
-                paragraph = P(stylename='MarkdownCodeBlock')
-                teletype.addTextToElement(paragraph, line)
-                parent.addElement(paragraph)
+            if _language(node) == 'mermaid':
+                parent.addElement(_diagram(document, next(diagrams, None)))
+            else:
+                parent.addElement(_code_block(node))
         elif node.type in {'bullet_list', 'ordered_list'}:
             ordered = node.type == 'ordered_list'
             listing = List(stylename='MarkdownNumbers' if ordered else 'MarkdownBullets')
             start = node.attrGet('start') if ordered else None
             for index, entry in enumerate(node.children):
                 item = ListItem(startvalue=start) if index == 0 and start is not None else ListItem()
-                _blocks(item, entry.children, quoted=quoted)
+                _blocks(document, item, entry.children, diagrams, quoted=quoted)
                 listing.addElement(item)
             parent.addElement(listing)
         elif node.type == 'blockquote':
-            _blocks(parent, node.children, quoted=True)
+            _blocks(document, parent, node.children, diagrams, quoted=True)
         elif node.type == 'table':
             _table(parent, node)
         elif node.type == 'hr':
             parent.addElement(P(stylename='MarkdownRule'))
 
 
-def markdown_to_odt(markdown: str) -> bytes:
+def _parse(markdown):
     _, body = split_frontmatter(markdown)
     body = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', body)
     if not body.strip():
         raise ValueError('출력할 Markdown 본문이 없습니다.')
     parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
-    root = SyntaxTreeNode(parser.parse(body))
+
+    return SyntaxTreeNode(parser.parse(body))
+
+
+def odt_mermaid_sources(markdown: str) -> list[str]:
+    return [node.content for node in _parse(markdown).walk() if _language(node) == 'mermaid']
+
+
+def markdown_to_odt(markdown: str, mermaid_images: tuple[str | None, ...] = ()) -> bytes:
+    root = _parse(markdown)
     document = OpenDocumentText()
     _add_styles(document)
-    _blocks(document.text, root.children)
+    _blocks(document, document.text, root.children, iter(mermaid_images))
     output = BytesIO()
     document.write(output)
     return output.getvalue()

@@ -8,11 +8,13 @@ from app.common.markdown_viewer import MarkdownViewer, MermaidRenderer
 from app.common.local_library import local_library
 from app.common.document_index import headings
 from app.common.markdown_file import MarkdownFile, normalize_newlines
-from app.common.markdown_odt import markdown_to_odt
+from app.common.markdown_odt import markdown_to_odt, odt_mermaid_sources
 
 SAMPLE_PATH = Path(__file__).resolve().parents[2] / 'examples' / 'main-test.md'
 SAMPLE = SAMPLE_PATH.read_text(encoding='utf-8')
-PRINT_SCRIPT = (Path(__file__).resolve().parents[1] / 'common' / 'markdown_print.js').read_text(encoding='utf-8')
+COMMON_DIR = Path(__file__).resolve().parents[1] / 'common'
+PRINT_SCRIPT = (COMMON_DIR / 'markdown_print.js').read_text(encoding='utf-8')
+ODT_MERMAID_SCRIPT = (COMMON_DIR / 'markdown_odt_mermaid.js').read_text(encoding='utf-8')
 
 
 def render(db: Database):
@@ -163,16 +165,29 @@ def render(db: Database):
                         content = await editor_snapshot()
                         if not isinstance(content, str) or generation != state['generation']:
                             raise ValueError('현재 문서를 확인한 뒤 다시 ODT 내보내기를 해 주세요.')
-                        payload = await run.io_bound(markdown_to_odt, content)
+                        sources = await run.io_bound(odt_mermaid_sources, content)
+                        images = []
+                        if sources:
+                            with odt_stage:
+                                diagrams = [MermaidRenderer.render(source, show_controls=False) for source in sources]
+                            for diagram in diagrams:
+                                image = await ui.run_javascript(
+                                    f'return await ({ODT_MERMAID_SCRIPT})({diagram.id});', timeout=12)
+                                images.append(image if isinstance(image, str) else None)
+                        payload = await run.io_bound(markdown_to_odt, content, tuple(images))
                         if generation != state['generation']:
                             raise ValueError('문서가 전환되었습니다. 현재 문서를 다시 내보내 주세요.')
                         ui.download.content(payload, filename=f'{name}.odt',
                                             media_type='application/vnd.oasis.opendocument.text')
+                        if None in images:
+                            ui.notify('일부 Mermaid 흐름도를 변환하지 못했습니다. ODT 본문에 위치를 표시했습니다.',
+                                      type='warning')
                     except ValueError as exc:
                         ui.notify(str(exc), type='warning')
                     except TimeoutError:
                         ui.notify('ODT 출력 준비 시간이 초과되었습니다. 다시 시도해 주세요.', type='warning')
                     finally:
+                        odt_stage.clear()
                         odt_button.enable()
 
                 odt_button = ui.button('ODT 내보내기', icon='download', on_click=export_odt).props('outline')
@@ -191,6 +206,8 @@ def render(db: Database):
                         document_list.refresh()
                 ui.button(icon='delete', on_click=delete_document).props('flat color=negative')
             print_stage = ui.element('div').props('aria-hidden=true').style(
+                'position: fixed; left: -10000px; top: 0; width: 760px; pointer-events: none;')
+            odt_stage = ui.element('div').props('aria-hidden=true').style(
                 'position: fixed; left: -10000px; top: 0; width: 760px; pointer-events: none;')
             save_location = ui.label('저장 위치: SQLite 문서').classes('text-xs text-gray-500 break-all')
             def set_mode(mode):
