@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from nicegui import ui, app as nicegui_app
 from app.common.database import Database
 from app.common.markdown_viewer import MermaidRenderer
+from app.common.pipelines import POLL_SECONDS, PipelineMonitor
 from app.menu import build_menu
 from app.theme import apply_theme
 from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, pyscript
@@ -15,6 +16,7 @@ IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 nicegui_app.add_static_files('/images', str(IMAGE_DIR))
 
 db = Database(os.getenv('DASHBOARD_DB_PATH', 'data/dashboard.db'))
+pipeline_monitor = None
 
 
 @ui.page('/')
@@ -33,7 +35,7 @@ def index():
         with ui.tab_panel(md_tab).classes('p-0'):
             handlers.update(markdown.render(db))
         with ui.tab_panel(work_tab).classes('p-0'):
-            work.render(db)
+            work.render(db, pipeline_monitor)
         with ui.tab_panel(schedule_tab).classes('p-0'):
             schedule.render(db)
         with ui.tab_panel(test_tab).classes('p-0'):
@@ -51,6 +53,13 @@ def index():
 
 
 def run():
+    global pipeline_monitor
+    pipeline_monitor = PipelineMonitor(db)
+
+    def start_pipeline_monitor():
+        nicegui_app.timer(POLL_SECONDS, pipeline_monitor.poll)
+
+    nicegui_app.on_startup(start_pipeline_monitor)
     ui.run(title='KJA_BOARD', host=os.getenv('DASHBOARD_HOST', '127.0.0.1'),
            port=int(os.getenv('DASHBOARD_PORT', '8080')), reload=False)
 

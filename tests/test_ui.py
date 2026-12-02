@@ -92,10 +92,8 @@ async def test_document_and_work_flow(user, tmp_path, monkeypatch):
     await user.should_see('문서를 저장했습니다.')
     assert main.db.list('documents')[0]['title'] == '시작하기'
     user.find('Work').click()
-    user.find('작업 추가').click()
-    user.find(kind=ui.input, content='제목').type('첫 작업')
-    user.find(marker='work-save').click()
-    assert main.db.list('work_items')[0]['title'] == '첫 작업'
+    await user.should_see('ADO · WIQL 조회')
+    await user.should_see('파이프라인 모니터')
     user.find('UI_TEST').click()
     await user.should_see('프론트메터로 정의하는 UI 테스트')
     await user.should_see('9단계 · 프론트메터 검증 완료')
