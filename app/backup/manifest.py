@@ -21,6 +21,7 @@ class Project(StrictModel):
 class FileMapping(StrictModel):
     source: str
     target: str = ''
+    description: str | None = None
 
 
 class Rule(StrictModel):

@@ -29,6 +29,22 @@ python -m app.main
 - **ADO WIQL**: Work 작업 보드 위의 접기/펼치기 영역에서 Flat WIQL 실행 및 공통 AG Grid로 동적 컬럼 표시(화면 최대 200건).
 - 화면 테마(light/dark)와 Mermaid 테마(default/dark/forest/neutral/base)는 별도로 선택하고 SQLite에 저장합니다. MD 수정 후 '미리보기 갱신'을 누르세요.
 
+## PyScript · 영향도분석 ODS
+
+`app/pyscript/impact_analysis_ods.py`의 `SOURCE_MD`를 사용할 MD의 절대경로로 지정합니다.
+기본값은 저장소의 `examples/backup.md`입니다. 기존 백업 MD의 프론트메터에서 설명을 붙일
+`source` 아래에 선택 항목인 `description`을 추가하세요.
+
+```yaml
+files:
+  - source: src/main/java/demo/Hello.java
+    description: 인사 메시지 출력 로직 수정
+```
+
+**PyScript → 영향도분석 ODS 생성 → 실행**을 누르면 `app/scenario/template/impact_analysis.ods`에
+정의된 영향도분석·상세 시트를 채워 `data/pyscript/`에 저장합니다. 저장 경로는 실행 로그에
+표시됩니다. 파일은 MD에 적은 순서대로 출력되며, 구분은 `수정`이고 설명을 생략하면 빈칸입니다.
+
 ## 쿼리조회 · 기존 DB2 연결 클래스 연동
 
 기존 클래스가 DB-API 연결을 반환하도록 로컬 어댑터를 추가합니다. 아래 모듈명과

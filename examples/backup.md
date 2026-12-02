@@ -12,6 +12,7 @@ backup:
   scope: files
 files:
   - source: src/main/java/demo/Hello.java
+    description: 인사 메시지 출력 로직 수정
   - source: src/main/resources/mappers/HelloMapper.xml
     target: /srv/app/mappers/HelloMapper.xml
   - source: src/main/webapp/js/hello.js
