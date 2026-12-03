@@ -1,11 +1,13 @@
 from datetime import timedelta
 import os
+import ssl
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from nicegui import ui
 
-from app.common import pipelines
+from app.common import ado_client, pipelines
 from app.common.ado_client import AdoClient, AdoConfig
 from app.common.database import Database
 from app.common.pipelines import PipelineMonitor
@@ -120,6 +122,45 @@ async def test_failure_log_requests_last_120_lines():
 
     async with AdoClient(CONFIG, transport=httpx.MockTransport(handle)) as client:
         assert await client.build_log(2, 5) == 'failure log'
+
+
+@pytest.mark.parametrize('bundle', [None, 'company-ca.pem'])
+def test_windows_ado_prefers_system_ca_unless_bundle_is_configured(monkeypatch, bundle):
+    monkeypatch.setattr(ado_client, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.delenv('SSL_CERT_FILE', raising=False)
+    monkeypatch.delenv('SSL_CERT_DIR', raising=False)
+    if bundle:
+        monkeypatch.setenv('SSL_CERT_FILE', bundle)
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: kwargs)
+
+    verification = AdoClient(CONFIG)._client['verify']
+    if bundle:
+        assert verification is True
+    else:
+        assert isinstance(verification, ssl.SSLContext)
+        assert verification.verify_mode == ssl.CERT_REQUIRED
+        assert verification.check_hostname
+
+
+@pytest.mark.parametrize(('failure', 'message'), [
+    ('certificate', 'HTTPS 인증서'), (403, r'Build \(Read\)'), (404, 'ADO_PROJECT'),
+])
+async def test_build_connection_errors_identify_the_failing_layer(failure, message):
+    def handle(request):
+        if failure == 'certificate':
+            try:
+                try:
+                    raise ssl.SSLCertVerificationError('private certificate details')
+                except ssl.SSLCertVerificationError:
+                    raise OSError('private TLS wrapper error') from None
+            except OSError as error:
+                raise httpx.ConnectError('private connection details', request=request) from error
+        return httpx.Response(failure, text='private server response')
+
+    async with AdoClient(CONFIG, transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(RuntimeError, match=message) as error:
+            await client.list_pipeline_builds(982)
+        assert 'private' not in str(error.value)
 
 
 def test_hotkeys_popup_uses_direct_arguments(tmp_path, monkeypatch):

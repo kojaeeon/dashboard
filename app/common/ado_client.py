@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 import os
 import asyncio
+import ssl
+import sys
 from urllib.parse import quote, urlsplit
 import httpx
 import requests
@@ -28,10 +30,14 @@ class AdoClient:
     """Shared async REST client. Supports Azure DevOps and Server collection URLs."""
     def __init__(self, config=None, *, transport=None):
         self.config = config or AdoConfig.from_env()
+        verify = True
+        if sys.platform == 'win32' and not (os.getenv('SSL_CERT_FILE') or os.getenv('SSL_CERT_DIR')):
+            # The Windows trust store can include the organization's internal CA.
+            verify = ssl.create_default_context()
         self._client = httpx.AsyncClient(
             base_url=f'{self.config.base_url.rstrip("/")}/{quote(self.config.project, safe="")}/_apis/',
             auth=httpx.BasicAuth('', self.config.pat), timeout=30,
-            transport=transport, follow_redirects=False,
+            transport=transport, follow_redirects=False, verify=verify,
         )
 
     async def __aenter__(self):
@@ -54,9 +60,24 @@ class AdoClient:
             response.raise_for_status()
             return response
         except httpx.HTTPStatusError as exc:
-            raise RuntimeError(f'ADO 요청 실패 (HTTP {exc.response.status_code})') from None
-        except httpx.RequestError:
-            raise RuntimeError('ADO 서버에 연결할 수 없습니다. URL과 네트워크를 확인하세요.') from None
+            status = exc.response.status_code
+            message = f'ADO 요청 실패 (HTTP {status})'
+            if path.startswith('build/') and status in (401, 403):
+                message += '. PAT의 Build (Read) 범위와 프로젝트의 빌드 조회 권한을 확인하세요.'
+            elif path.startswith('build/') and status == 404:
+                message += '. ADO_BASE_URL(조직/컬렉션), ADO_PROJECT 및 빌드 경로를 확인하세요.'
+            raise RuntimeError(message) from None
+        except httpx.TimeoutException:
+            raise RuntimeError('ADO 요청 시간이 초과되었습니다.') from None
+        except httpx.RequestError as exc:
+            cause = exc
+            while cause is not None:
+                if isinstance(cause, ssl.SSLCertVerificationError):
+                    raise RuntimeError(
+                        'ADO HTTPS 인증서를 검증할 수 없습니다. 사내 CA 신뢰 설정 또는 SSL_CERT_FILE을 확인하세요.'
+                    ) from None
+                cause = cause.__cause__ or cause.__context__
+            raise RuntimeError(f'ADO API 연결 실패 ({type(exc).__name__}). 주소와 프록시 설정을 확인하세요.') from None
 
     @staticmethod
     def _json(response):
