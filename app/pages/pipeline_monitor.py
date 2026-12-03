@@ -31,10 +31,19 @@ def _duration(run):
 
 def _grid_row(watch):
     recent = watch['history'][0] if watch['history'] else {}
+    run_label = '—'
+    if recent:
+        run_label = f"#{recent['number']}"
+        started = _time(recent.get('started'))
+        queued = _time(recent.get('queued'))
+        if started != '—':
+            run_label += f' · {started}'
+        elif queued != '—':
+            run_label += f' · 대기 등록 {queued}'
     return {
         'id': watch['id'], 'name': watch['name'], 'definition_id': watch['definition_id'],
         'branch': watch['branch'].removeprefix('refs/heads/') or '전체',
-        'run': f"#{recent['number']}" if recent else '—',
+        'run': run_label,
         'status': state_label(recent.get('status'), recent.get('result')),
         'stage': recent.get('stage') or '—',
         'alerts': ' / '.join(ALERT_OPTIONS[item] for item in watch['results']) or '꺼짐',

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 import os
 import ssl
 from types import SimpleNamespace
@@ -11,7 +11,7 @@ from app.common import ado_client, pipelines
 from app.common.ado_client import AdoClient, AdoConfig
 from app.common.database import Database
 from app.common.pipelines import PipelineMonitor
-from app.pages import work
+from app.pages import pipeline_monitor, work
 
 CONFIG = AdoConfig('https://ado.example.test/collection', 'Demo Project', 'secret', '7.0')
 TIMELINE = [
@@ -201,6 +201,23 @@ def test_hotkeys_popup_uses_direct_arguments(tmp_path, monkeypatch):
     monkeypatch.delenv('DASHBOARD_HOTKEYS_EXE')
     with pytest.raises(OSError, match='로드되지 않았고 PATH'):
         pipelines.send_popup('실패', '실행 #3\nDev')
+
+
+@pytest.mark.parametrize(('started', 'queued', 'number_label'), [
+    ('2026-12-03T04:07:21+00:00', '2026-12-03T04:06:42+00:00', '#20261203.4 · {time}'),
+    ('', '2026-12-03T04:06:42+00:00', '#20261203.4 · 대기 등록 {time}'),
+    ('', '', '#20261203.4'),
+])
+def test_recent_run_grid_shows_timestamp_to_the_second(started, queued, number_label):
+    watch = {
+        'id': 1, 'name': 'CDD', 'definition_id': 84, 'branch': '', 'results': [], 'enabled': True,
+        'history': [{'number': '20261203.4', 'started': started, 'queued': queued}],
+    }
+    stamp = started or queued
+    display = datetime.fromisoformat(stamp).astimezone().strftime('%m-%d %H:%M:%S') if stamp else ''
+    assert pipeline_monitor._grid_row(watch)['run'] == number_label.format(time=display)
+    watch['history'] = []
+    assert pipeline_monitor._grid_row(watch)['run'] == '—'
 
 
 async def test_work_page_keeps_wiql_and_saves_watch(user, tmp_path):
