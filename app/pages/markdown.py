@@ -1,4 +1,5 @@
 """MD menu: local library, editor, preview, index and navigation."""
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -9,12 +10,13 @@ from app.common.markdown_viewer import MarkdownViewer, MermaidRenderer
 from app.common.local_library import local_library
 from app.common.document_index import headings
 from app.common.markdown_file import MarkdownFile, normalize_newlines
-from app.common.markdown_odt import markdown_to_odt, odt_mermaid_sources
+from app.common.markdown_odt import export_markdown_odt, odt_mermaid_sources, odt_web_image_sources
 
 SAMPLE_PATH = Path(__file__).resolve().parents[2] / 'examples' / 'main-test.md'
 SAMPLE = SAMPLE_PATH.read_text(encoding='utf-8')
 COMMON_DIR = Path(__file__).resolve().parents[1] / 'common'
 PRINT_SCRIPT = (COMMON_DIR / 'markdown_print.js').read_text(encoding='utf-8')
+ODT_IMAGE_SCRIPT = (COMMON_DIR / 'markdown_odt_images.js').read_text(encoding='utf-8')
 ODT_MERMAID_SCRIPT = (COMMON_DIR / 'markdown_odt_mermaid.js').read_text(encoding='utf-8')
 
 
@@ -171,6 +173,7 @@ def render(db: Database):
                         return
                     odt_button.disable()
                     generation = state['generation']
+                    local = state['local_file']
                     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', export_title()).strip(' .') or '문서'
                     try:
                         content = await editor_snapshot()
@@ -185,11 +188,33 @@ def render(db: Database):
                                 image = await ui.run_javascript(
                                     f'return await ({ODT_MERMAID_SCRIPT})({diagram.id});', timeout=12)
                                 images.append(image if isinstance(image, str) else None)
-                        payload = await run.io_bound(markdown_to_odt, content, tuple(images))
+                        urls = (await run.io_bound(odt_web_image_sources, content))[:24]
+                        client = ui.context.client
+
+                        async def fetch_image(url):
+                            try:
+                                result = await client.run_javascript(
+                                    f'return await ({ODT_IMAGE_SCRIPT})({json.dumps(url)}); /* odt-web-images */',
+                                    timeout=6)
+                            except TimeoutError:
+                                return None
+                            return result if isinstance(result, str) else None
+
+                        web_images = {}
+                        for start in range(0, len(urls), 4):
+                            if generation != state['generation']:
+                                raise ValueError('문서가 전환되었습니다. 현재 문서를 다시 내보내 주세요.')
+                            batch = urls[start:start + 4]
+                            web_images.update(zip(batch, await asyncio.gather(*(fetch_image(url) for url in batch))))
+                        payload, missing = await run.io_bound(
+                            export_markdown_odt, content, tuple(images), local.path.parent if local else None, web_images)
                         if generation != state['generation']:
                             raise ValueError('문서가 전환되었습니다. 현재 문서를 다시 내보내 주세요.')
                         ui.download.content(payload, filename=f'{name}.odt',
                                             media_type='application/vnd.oasis.opendocument.text')
+                        if missing:
+                            ui.notify(f'이미지 {missing}개를 불러오지 못했습니다. ODT 본문에 위치를 표시했습니다.',
+                                      type='warning')
                         if None in images:
                             ui.notify('일부 Mermaid 흐름도를 변환하지 못했습니다. ODT 본문에 위치를 표시했습니다.',
                                       type='warning')

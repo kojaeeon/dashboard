@@ -208,6 +208,7 @@ async def test_markdown_odt_downloads_current_editor_without_saving(user, tmp_pa
     from io import BytesIO
 
     from odf import teletype
+    from odf.draw import Image
     from odf.opendocument import load
     from odf.text import H
 
@@ -224,7 +225,11 @@ async def test_markdown_odt_downloads_current_editor_without_saving(user, tmp_pa
         downloads.append((content, filename, media_type))
 
     monkeypatch.setattr(ui.download, 'content', capture_download)
-    user.javascript_rules[re.compile(r'.*markdown-save-snapshot.*')] = lambda _: '# 저장 전 제목\n## 하위 제목'
+    png = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGNkYPjPwMDAwMDAxAADABErAQPdiBRnAAAAAElFTkSuQmCC'
+    user.javascript_rules[re.compile(r'.*markdown-save-snapshot.*')] = lambda _: (
+        f'# 저장 전 제목\n## 하위 제목\n\n![캡처](data:image/png;base64,{png})\n\n'
+        '![웹 이미지](https://example.org/image.png)')
+    user.javascript_rules[re.compile(r'(?s).*odt-web-images.*')] = lambda _: png
     await user.open('/markdown-odt')
     user.find('ODT 내보내기').click()
     for _ in range(100):
@@ -237,6 +242,9 @@ async def test_markdown_odt_downloads_current_editor_without_saving(user, tmp_pa
     assert media_type == 'application/vnd.oasis.opendocument.text'
     doc = load(BytesIO(content))
     assert [teletype.extractText(h) for h in doc.text.getElementsByType(H)] == ['저장 전 제목', '하위 제목']
+    images = doc.text.getElementsByType(Image)
+    assert len(images) == 2
+    assert all(image.getAttribute('href').startswith('Pictures/') for image in images)
     assert db.list('documents') == []
 
 

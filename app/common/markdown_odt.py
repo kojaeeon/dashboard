@@ -1,10 +1,12 @@
 """Convert Markdown into editable ODT paragraphs, tables, and numbered headings."""
 from base64 import b64decode
+from html.parser import HTMLParser
 from io import BytesIO
 import re
 from struct import unpack_from
 
 from markdown_it import MarkdownIt
+from markdown_it.common.html_re import HTML_TAG_RE
 from markdown_it.tree import SyntaxTreeNode
 from odf import teletype
 from odf.draw import Frame, Image
@@ -13,6 +15,7 @@ from odf.opendocument import OpenDocumentText
 from odf.style import (
     ListLevelLabelAlignment, ListLevelProperties, ParagraphProperties, Style, TextProperties,
 )
+from odf.svg import Desc
 from odf.table import Table, TableCell, TableRow
 from odf.text import (
     A, H, LineBreak, List, ListItem, ListLevelStyleBullet, ListLevelStyleNumber,
@@ -20,6 +23,7 @@ from odf.text import (
 )
 
 from app.common.markdown_file import split_frontmatter
+from app.common.markdown_odt_images import OdtImages, web_image_url
 
 
 def _label_spacing(style, *, margin='0cm', indent='0cm'):
@@ -78,7 +82,7 @@ def _add_styles(document):
         document.styles.addElement(style)
 
 
-def _inline(parent, nodes, *, in_link=False):
+def _inline(document, parent, nodes, images, *, in_link=False):
     styles = {'strong': 'MarkdownBold', 'em': 'MarkdownItalic', 's': 'MarkdownStrike',
               'code_inline': 'MarkdownCode'}
     for node in nodes:
@@ -88,15 +92,30 @@ def _inline(parent, nodes, *, in_link=False):
             if node.type == 'code_inline':
                 teletype.addTextToElement(span, node.content)
             else:
-                _inline(span, node.children, in_link=in_link)
-        elif node.type in {'link', 'image'}:
-            target = node.attrGet('href' if node.type == 'link' else 'src')
+                _inline(document, span, node.children, images, in_link=in_link)
+        elif node.type == 'image':
+            src = node.attrGet('src') or ''
+            alt = ''.join(child.content for child in node.walk() if child.type in {'text', 'code_inline'})
+            alt = alt or node.content or '이미지'
+            picture = images.get(document, src)
+            if picture is None:
+                teletype.addTextToElement(parent, f'[이미지 불러오기 실패: {alt}]')
+            else:
+                url, width, height = picture
+                scale = min(16 / width, 20 / height, 2.54 / 96)
+                frame = Frame(anchortype='as-char', width=f'{width * scale:.3f}cm',
+                              height=f'{height * scale:.3f}cm')
+                frame.addElement(Image(href=url, type='simple', show='embed', actuate='onLoad'))
+                frame.addElement(Desc(text=alt))
+                parent.addElement(frame)
+        elif node.type == 'link':
+            target = node.attrGet('href')
             if in_link:
-                _inline(parent, node.children, in_link=True)
+                _inline(document, parent, node.children, images, in_link=True)
                 continue
             link = A(href=target)
             if node.children:
-                _inline(link, node.children, in_link=True)
+                _inline(document, link, node.children, images, in_link=True)
             else:
                 teletype.addTextToElement(link, target)
             parent.addElement(link)
@@ -107,10 +126,10 @@ def _inline(parent, nodes, *, in_link=False):
         elif node.type == 'text':
             teletype.addTextToElement(parent, node.content)
         else:
-            _inline(parent, node.children, in_link=in_link)
+            _inline(document, parent, node.children, images, in_link=in_link)
 
 
-def _table(parent, node):
+def _table(document, parent, node, images):
     # ODF list items accept paragraphs and sublists, so keep table rows as tabbed text there.
     if parent.qname == (TEXTNS, 'list-item'):
         for section in node.children:
@@ -119,7 +138,7 @@ def _table(parent, node):
                 for index, cell in enumerate(row.children):
                     if index:
                         teletype.addTextToElement(paragraph, '\t')
-                    _inline(paragraph, cell.children)
+                    _inline(document, paragraph, cell.children, images)
                 parent.addElement(paragraph)
         return
 
@@ -133,9 +152,9 @@ def _table(parent, node):
                 if section.type == 'thead':
                     span = Span(stylename='MarkdownBold')
                     paragraph.addElement(span)
-                    _inline(span, item.children)
+                    _inline(document, span, item.children, images)
                 else:
-                    _inline(paragraph, item.children)
+                    _inline(document, paragraph, item.children, images)
                 cell.addElement(paragraph)
                 line.addElement(cell)
             table.addElement(line)
@@ -180,16 +199,16 @@ def _diagram(document, encoded):
     return P(text='흐름도를 렌더링할 수 없습니다. MD 미리보기에서 Mermaid 문법을 확인해 주세요.')
 
 
-def _blocks(document, parent, nodes, diagrams, *, quoted=False):
+def _blocks(document, parent, nodes, diagrams, images, *, quoted=False):
     for node in nodes:
         if node.type == 'heading':
             level = int(node.tag[1:])
             heading = H(outlinelevel=level, stylename=f'Heading_20_{level}')
-            _inline(heading, node.children)
+            _inline(document, heading, node.children, images)
             parent.addElement(heading)
         elif node.type == 'paragraph':
             paragraph = P(stylename='MarkdownQuote') if quoted else P()
-            _inline(paragraph, node.children)
+            _inline(document, paragraph, node.children, images)
             parent.addElement(paragraph)
         elif node.type in {'fence', 'code_block'}:
             if _language(node) == 'mermaid':
@@ -202,15 +221,41 @@ def _blocks(document, parent, nodes, diagrams, *, quoted=False):
             start = node.attrGet('start') if ordered else None
             for index, entry in enumerate(node.children):
                 item = ListItem(startvalue=start) if index == 0 and start is not None else ListItem()
-                _blocks(document, item, entry.children, diagrams, quoted=quoted)
+                _blocks(document, item, entry.children, diagrams, images, quoted=quoted)
                 listing.addElement(item)
             parent.addElement(listing)
         elif node.type == 'blockquote':
-            _blocks(document, parent, node.children, diagrams, quoted=True)
+            _blocks(document, parent, node.children, diagrams, images, quoted=True)
         elif node.type == 'table':
-            _table(parent, node)
+            _table(document, parent, node, images)
         elif node.type == 'hr':
             parent.addElement(P(stylename='MarkdownRule'))
+
+
+class _ImgTag(HTMLParser):
+    attributes = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'img':
+            self.attributes = dict(attrs)
+
+
+def _html_image(state, silent):
+    # Recognize only <img> and keep all other raw HTML disabled in the converter.
+    if not re.match(r'<img(?=[\s/>])', state.src[state.pos:state.pos + 5], re.I):
+        return False
+    match = HTML_TAG_RE.match(state.src[state.pos:state.posMax])
+    if not match:
+        return False
+    if not silent:
+        parser = _ImgTag()
+        parser.feed(match[0])
+        attrs = parser.attributes or {}
+        token = state.push('image', 'img', 0)
+        token.attrSet('src', state.md.normalizeLink(attrs.get('src') or ''))
+        token.content = attrs.get('alt') or ''
+    state.pos += len(match[0])
+    return True
 
 
 def _parse(markdown):
@@ -220,6 +265,7 @@ def _parse(markdown):
         raise ValueError('출력할 Markdown 본문이 없습니다.')
     parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
 
+    parser.inline.ruler.before('html_inline', 'odt_html_image', _html_image)
     return SyntaxTreeNode(parser.parse(body))
 
 
@@ -227,11 +273,21 @@ def odt_mermaid_sources(markdown: str) -> list[str]:
     return [node.content for node in _parse(markdown).walk() if _language(node) == 'mermaid']
 
 
-def markdown_to_odt(markdown: str, mermaid_images: tuple[str | None, ...] = ()) -> bytes:
+def odt_web_image_sources(markdown: str) -> list[str]:
+    sources = (node.attrGet('src') or '' for node in _parse(markdown).walk() if node.type == 'image')
+    return list(dict.fromkeys(src for src in sources if web_image_url(src)))
+
+
+def export_markdown_odt(markdown: str, mermaid_images=(), base_directory=None, web_images=None) -> tuple[bytes, int]:
     root = _parse(markdown)
     document = OpenDocumentText()
+    images = OdtImages(base_directory, web_images)
     _add_styles(document)
-    _blocks(document, document.text, root.children, iter(mermaid_images))
+    _blocks(document, document.text, root.children, iter(mermaid_images), images)
     output = BytesIO()
     document.write(output)
-    return output.getvalue()
+    return output.getvalue(), images.missing
+
+
+def markdown_to_odt(markdown: str, mermaid_images: tuple[str | None, ...] = (), **image_options) -> bytes:
+    return export_markdown_odt(markdown, mermaid_images, **image_options)[0]

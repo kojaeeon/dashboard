@@ -7,7 +7,7 @@ from odf import teletype
 from odf.draw import Image
 from odf.opendocument import load
 from odf.table import Table
-from odf.text import H, OutlineLevelStyle, P, Span
+from odf.text import A, H, OutlineLevelStyle, P, Span
 
 from app.common.markdown_odt import markdown_to_odt, odt_mermaid_sources
 
@@ -63,3 +63,62 @@ def test_odt_embeds_each_mermaid_and_keeps_styled_code_as_text():
     assert '  FROM customers;' in teletype.extractText(code)
     assert '흐름도를 렌더링할 수 없습니다' in teletype.extractText(doc.text)
     assert 'flowchart' not in teletype.extractText(doc.text)
+
+
+def _png(color='red'):
+    from PIL import Image as PillowImage
+
+    output = BytesIO()
+    PillowImage.new('RGB', (800, 400), color).save(output, format='PNG')
+    return output.getvalue()
+
+
+def test_odt_embeds_data_html_local_and_web_images_in_document_order(tmp_path):
+    from base64 import b64encode
+    from odf.draw import Frame
+    from odf.svg import Desc
+    from app.common.markdown_odt import export_markdown_odt, odt_web_image_sources
+
+    local = tmp_path / '화면 1.png'
+    local.write_bytes(_png('blue'))
+    data = b64encode(_png()).decode()
+    web = 'https://example.org/screenshot.png'
+    source = (
+        f'# 점검\n\n시작 ![캡처](data:image/png;base64,{data}) 끝\n\n'
+        '<img src="화면%201.png" alt="로컬 이미지" width="200">\n\n'
+        '| 결과 |\n| --- |\n'
+        f'| [![웹 이미지]({web})](https://example.org/) |\n\n'
+        '~~~md\n![본문이 아닌 코드](https://example.org/ignore.png)\n~~~\n'
+    )
+    assert odt_web_image_sources(source) == [web]
+    payload, missing = export_markdown_odt(source, base_directory=tmp_path, web_images={web: data})
+    assert missing == 0
+    doc = load(BytesIO(payload))
+    frames = doc.text.getElementsByType(Frame)
+    assert [teletype.extractText(f.getElementsByType(Desc)[0]) for f in frames] == ['캡처', '로컬 이미지', '웹 이미지']
+    assert [f.getAttribute('width') for f in frames] == ['16.000cm'] * 3
+    assert [f.getAttribute('height') for f in frames] == ['8.000cm'] * 3
+    with ZipFile(BytesIO(payload)) as archive:
+        assert [archive.read(f.getElementsByType(Image)[0].getAttribute('href')) for f in frames] == [
+            _png(), local.read_bytes(), _png(),
+        ]
+        assert archive.read('META-INF/manifest.xml').count(b'image/png') == 3
+
+
+def test_odt_marks_unavailable_images_without_linking_to_them(tmp_path):
+    from app.common.markdown_odt import export_markdown_odt
+
+    docs = tmp_path / 'docs'
+    docs.mkdir()
+    (tmp_path / 'outside.png').write_bytes(_png())
+    (docs / 'invalid.png').write_bytes(b'not an image')
+    source = ('![밖](../outside.png)\n\n![깨짐](invalid.png)\n\n'
+              '![원격](https://example.org/no-cors.png)')
+    payload, missing = export_markdown_odt(source, base_directory=docs)
+    assert missing == 3
+    doc = load(BytesIO(payload))
+    assert not doc.text.getElementsByType(Image)
+    assert not doc.text.getElementsByType(A)
+    body = teletype.extractText(doc.text)
+    for alt in ('밖', '깨짐', '원격'):
+        assert f'[이미지 불러오기 실패: {alt}]' in body
