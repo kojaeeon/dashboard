@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 
 from nicegui import run, ui
+from app.common.database import LAST_UI_TEST_DOCUMENT
+from app.common.document_tree import DocumentPicker
 from app.common.local_library import markdown_files
 from app.testing.runner import ROOT, UITestRun
 from app.testing.scenario import BrowserConfig, effective_browser, parse_browser_config, parse_scenario, scenario_preview
@@ -23,6 +25,8 @@ def render(db):
     browser_override = None
     browser_error = False
     scenario_source = SAMPLE_PATH.read_text(encoding='utf-8')
+    kind, _, saved_doc_id = db.setting(LAST_UI_TEST_DOCUMENT).partition(':')
+    restored_document = db.document(saved_doc_id) if kind == 'document' else None
     try:
         saved_browser = json.loads(db.setting(BROWSER_SETTING, 'null') or 'null')
         if saved_browser is not None:
@@ -53,7 +57,7 @@ def render(db):
         return files
 
     def scenario_documents():
-        options = {doc['id']: f"저장 문서 · {doc['title']}" for doc in db.list('documents')}
+        options = {}
         for path, label in scan_files().items():
             options[path] = label if path == str(SAMPLE_PATH) else f'등록 폴더 · {label}'
         return options
@@ -172,22 +176,34 @@ def render(db):
         if scenario:
             sync_browser(scenario)
 
+    def load_saved_document(item_id, *, remember=True):
+        if session.running:
+            return False
+        document = db.document(item_id)
+        if document is None:
+            document_picker.tree.refresh(document_picker.selected_id)
+            ui.notify('저장 문서를 찾을 수 없습니다.', type='warning')
+            return False
+        apply_source(document['content'])
+        file_select.set_value(None)
+        document_picker.set_document(document)
+        if remember:
+            db.set_setting(LAST_UI_TEST_DOCUMENT, f"document:{item_id}")
+        return True
+
+    def clear_saved_selection():
+        document_picker.set_document(None)
+        db.set_setting(LAST_UI_TEST_DOCUMENT, '')
+
     def load_source(selection):
         if session.running or selection is None:
             return
         try:
-            if isinstance(selection, int):
-                document = next((doc for doc in db.list('documents') if doc['id'] == selection), None)
-                if document is None:
-                    refresh_scenario_documents()
-                    apply_source('')
-                    raise ValueError('저장 문서를 찾을 수 없습니다.')
-                apply_source(document['content'])
-                return
             selected = Path(selection)
             if selected.stat().st_size > 2 * 1024 * 1024:
                 raise ValueError('2MB 이하 파일만 지원합니다.')
             apply_source(selected.read_text(encoding='utf-8-sig'))
+            clear_saved_selection()
         except (OSError, UnicodeError, ValueError) as exc:
             ui.notify(str(exc), type='warning')
 
@@ -198,14 +214,18 @@ def render(db):
             if e.file.size() > 2 * 1024 * 1024:
                 raise ValueError('2MB 이하 파일만 지원합니다.')
             apply_source((await e.file.read()).decode('utf-8-sig'))
+            clear_saved_selection()
+            file_select.set_value(None)
         except (UnicodeError, ValueError) as exc:
             ui.notify(str(exc), type='warning')
 
     with ui.row().classes('w-full items-start gap-6 flex-wrap xl:flex-nowrap'):
         with ui.card().classes('w-full xl:w-1/2 min-w-0'):
             ui.label('시나리오 문서').classes('text-lg font-semibold')
+            document_picker = DocumentPicker(db, load_saved_document)
             with ui.row().classes('w-full items-center'):
-                file_select = ui.select(scenario_documents(), value=str(SAMPLE_PATH), label='시나리오 선택',
+                file_select = ui.select(scenario_documents(), value=None if restored_document else str(SAMPLE_PATH),
+                                        label='시나리오 선택',
                                         on_change=lambda e: load_source(e.value)).classes('grow min-w-0')
                 file_select.on('popup-show', refresh_scenario_documents)
                 scenario_refresh = ui.button(icon='refresh', on_click=refresh_scenario_documents).props(
@@ -254,7 +274,7 @@ def render(db):
             evidence = ui.column().classes('w-full')
 
     def controls(enabled):
-        for element in (run_button, file_select, scenario_refresh, uploader, base_url, headed,
+        for element in (run_button, document_picker.button, file_select, scenario_refresh, uploader, base_url, headed,
                         browser_select, browser_upload, browser_refresh):
             element.set_enabled(enabled)
         stop_button.set_enabled(not enabled)
@@ -325,5 +345,6 @@ def render(db):
     run_button.on_click(start)
     stop_button.on_click(stop)
     poller = ui.timer(.5, poll, active=False)
-    apply_source(scenario_source)
+    if not restored_document or not load_saved_document(restored_document['id'], remember=False):
+        apply_source(scenario_source)
 

@@ -55,7 +55,7 @@ def test_saved_and_nested_local_markdown(tmp_path):
 async def test_md_selection_fills_inputs_and_invalidates_zip(user, tmp_path):
     from app.pages.code_gen import render
     db = Database(str(tmp_path / 'ui.sqlite'))
-    db.save_document('BC1질의서', MD)
+    db.save_document('[업무] BC1질의서', MD)
     db.save_document('잘못된 문서', '---\nworkItem: {}\n---')
     db.save_document('다른 문서', MD.replace('CddBc1Qry', 'OtherService'))
 
@@ -64,9 +64,10 @@ async def test_md_selection_fills_inputs_and_invalidates_zip(user, tmp_path):
         render(db)
 
     await user.open('/code-gen-md-test')
-    await user.should_see('MD 3개 · 선택하면 생성 정보가 자동 입력됩니다.')
-    user.find(marker='code-gen-md').click()
-    user.find('[저장 문서] BC1질의서').click()
+    await user.should_see('저장 문서 또는 로컬 MD를 고르면 생성 정보를 자동 입력합니다.')
+    user.find(kind=ui.button, content='SQLite 저장 문서').click()
+    user.find(kind=ui.expansion, content='업무 · 1').click()
+    user.find(kind=ui.button, content='BC1질의서').click()
     await user.should_see('생성 정보 4개를 자동 입력했습니다. 입력값은 직접 수정할 수 있습니다.')
     fields = {e.label: e for e in user.find(kind=ui.input).elements}
     assert fields['테이블명 *'].value == 'KAML.CDD_BC1_INQRY_DOC'
@@ -75,12 +76,12 @@ async def test_md_selection_fills_inputs_and_invalidates_zip(user, tmp_path):
     assert fields['패키지 경로 *'].value == 'com.kaml.cdd'
     user.find(marker='code-gen-preview').click()
     await user.should_see('4개 파일')
-    user.find(marker='code-gen-md').click()
-    user.find('[저장 문서] 다른 문서').click()
+    user.find(kind=ui.button, content='SQLite 저장 문서').click()
+    user.find(kind=ui.button, content='다른 문서').click()
     await user.should_see('0개 파일')
     assert fields['서비스명 *'].value == 'OtherService'
     assert not next(iter(user.find(marker='code-gen-download').elements)).enabled
-    user.find(marker='code-gen-md').click()
-    user.find('[저장 문서] 잘못된 문서').click()
+    user.find(kind=ui.button, content='SQLite 저장 문서').click()
+    user.find(kind=ui.button, content='잘못된 문서').click()
     await user.should_see('자동 입력 실패: workItem.table에 문자열 값을 입력하세요.')
     assert fields['서비스명 *'].value == 'OtherService'

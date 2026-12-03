@@ -22,7 +22,7 @@ async def test_markdown_restores_saved_and_local_documents(user, tmp_path):
         markdown.render(db)
 
     await user.open('/restore-md')
-    user.find('저장된 문서').click()
+    user.find(marker=f'saved-md-{doc_id}').click()
     db.save_document('저장된 문서', '# 갱신된 저장 본문', doc_id)
     await user.open('/restore-md')
     await user.should_see('갱신된 저장 본문')
@@ -45,7 +45,7 @@ async def test_backup_restores_file_and_saved_document_without_a_plan(user, tmp_
     document = example.replace('KJA_샘플프로젝트', 'SQLite 백업')
     local = example.replace('KJA_샘플프로젝트', '로컬 백업')
     local_file.write_text(local, encoding='utf-8')
-    doc_id = db.save_document('백업 문서', document)
+    doc_id = db.save_document('[업무/백업] 백업 문서', document)
     db.add_folder(str(folder))
 
     @ui.page('/restore-backup')
@@ -61,16 +61,51 @@ async def test_backup_restores_file_and_saved_document_without_a_plan(user, tmp_
     assert editor.value == local
     assert base.value == str(folder)
 
-    user.find(kind=ui.select, content='SQLite 저장 문서').click()
-    user.find('백업 문서').click()
-    user.find(kind=ui.button, content='불러오기').click()
+    user.find(kind=ui.button, content='SQLite 저장 문서').click()
+    user.find(kind=ui.expansion, content='업무 · 1').click()
+    user.find(kind=ui.expansion, content='백업 · 1').click()
+    user.find(marker=f'saved-md-{doc_id}').click()
+    db.save_document('[운영/보관] 백업 문서', document, doc_id)
     await user.open('/restore-backup')
-    picker = next(iter(user.find(kind=ui.select, content='SQLite 저장 문서').elements))
+    await user.should_see('운영 › 보관 › 백업 문서')
     editor = next(iter(user.find(kind=ui.codemirror).elements))
     execute = next(iter(user.find(kind=ui.button, content='ZIP 백업 실행').elements))
-    assert picker.value == doc_id
+    assert db.setting('backup.last_document') == f'document:{doc_id}'
     assert editor.value == document
+    assert not editor.enabled
     assert not execute.enabled
+
+
+async def test_markdown_group_preview_save_move_and_reload(user, tmp_path):
+    from app.pages import markdown
+
+    db = Database(str(tmp_path / 'groups.db'))
+    doc_id = db.save_document('기존 문서', '# 본문 유지')
+
+    @ui.page('/md-groups')
+    def page():
+        markdown.render(db)
+
+    await user.open('/md-groups')
+    user.javascript_rules[re.compile(r'.*markdown-save-snapshot.*')] = lambda _: '# 본문 유지'
+    user.find(marker=f'saved-md-{doc_id}').click()
+    title = next(iter(user.find(kind=ui.input, content='문서 제목').elements))
+    title.set_value('[업무/정기점검] 001-정기점검_설계')
+    await user.should_see('저장될 위치: 업무 › 정기점검 › 001-정기점검_설계')
+    user.find(kind=ui.button, content='저장').click()
+    await user.should_see('문서를 저장했습니다.')
+    for heading in ('업무 · 1', '정기점검 · 1'):
+        group = next(iter(user.find(kind=ui.expansion, content=heading).elements))
+        assert group.value is True
+    title.set_value('[개발 참고] 001-정기점검_설계')
+    user.find(kind=ui.button, content='저장').click()
+    await user.should_see('개발 참고 · 1')
+    await user.should_not_see('정기점검 · 1')
+    assert db.document(doc_id)['title'] == '[개발 참고] 001-정기점검_설계'
+    assert db.document(doc_id)['content'] == '# 본문 유지'
+    assert len(db.document_summaries()) == 1
+    await user.open('/md-groups')
+    await user.should_see('저장될 위치: 개발 참고 › 001-정기점검_설계')
 
 
 @pytest.mark.asyncio
@@ -88,7 +123,7 @@ async def test_document_and_work_flow(user, tmp_path, monkeypatch):
     user.find(kind=ui.select, content='화면 테마').click()
     user.find('다크').click()
     assert main.db.setting('app_theme') == 'dark'
-    user.find('저장').click()
+    user.find(kind=ui.button, content='저장').click()
     await user.should_see('문서를 저장했습니다.')
     assert main.db.list('documents')[0]['title'] == '시작하기'
     user.find('Work').click()
@@ -220,7 +255,7 @@ async def test_local_edit_saves_original_file_from_live_editor(user, tmp_path):
     user.find('docs').click()
     user.find('local.md').click()
     # Simulate a browser snapshot newer than the Python editor value.
-    user.find('저장').click()
+    user.find(kind=ui.button, content='저장').click()
     await user.should_see('원본 MD 파일을 저장했습니다.')
     assert path.read_bytes() == b'\xef\xbb\xbf' + latest.replace('\n', '\r\n').encode('utf-8')
     assert db.list('documents') == []
@@ -241,11 +276,11 @@ async def test_sqlite_save_uses_latest_browser_content(user, tmp_path):
     latest = {'content': '# First edit\n```python\nprint("😀")\n```'}
     user.javascript_rules[re.compile(r'.*markdown-save-snapshot.*')] = lambda _: latest['content']
     await user.open('/sqlite-save')
-    user.find('저장').click()
+    user.find(kind=ui.button, content='저장').click()
     await user.should_see('문서를 저장했습니다.')
     assert db.list('documents')[0]['content'] == latest['content']
     latest['content'] = '# Second edit\n```java\nString s = "한글";\n```'
-    user.find('저장').click()
+    user.find(kind=ui.button, content='저장').click()
     # Wait for the asynchronous click handler, not an earlier notification.
     import asyncio
     for _ in range(50):
@@ -269,7 +304,7 @@ async def test_backup_page_creates_zip_and_requires_new_plan(user, tmp_path, mon
     sample = tmp_path / 'backup.md'
     sample.write_text('---\n' + yaml.safe_dump({
         'title': 'UI 백업', 'project': {'root': str(project)},
-        'backup': {'directory': str(tmp_path / 'archives')},
+        'backup': {'directory': str(tmp_path / 'archives'), 'scope': 'all'},
         'deploy': {'method': 'ftp'},
     }) + '---\n', encoding='utf-8')
     monkeypatch.setattr(backup, 'SAMPLE_PATH', sample)

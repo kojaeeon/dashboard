@@ -4,6 +4,7 @@ from queue import Empty, SimpleQueue
 
 from nicegui import run, ui
 from app.common.database import LAST_BACKUP_DOCUMENT
+from app.common.document_tree import DocumentPicker
 from app.common.local_library import local_library, markdown_files
 from app.backup.executor import execute_plan
 from app.backup.manifest import parse_manifest
@@ -17,7 +18,7 @@ def render(db):
     ui.label('BACKUP STUDIO').classes('eyebrow')
     ui.label('백업').classes('page-title')
     ui.label('ZIP 백업 또는 프론트메터의 files 목록을 SFTP로 복사하세요.').classes('text-gray-500')
-    state = {'plan': None, 'busy': False}
+    state = {'plan': None, 'busy': False, 'saved_source': False}
     updates = SimpleQueue()
 
     def scan_files():
@@ -65,7 +66,7 @@ def render(db):
                 raise ValueError('설정 문서는 2MB 이하로 작성하세요.')
             source.set_value(selected.read_text(encoding='utf-8-sig'))
             base.set_value(str(selected.parent))
-            document_select.set_value(None)
+            set_saved_source(None)
             configure()
             if remember:
                 db.set_setting(LAST_BACKUP_DOCUMENT, f'file:{path}')
@@ -83,32 +84,32 @@ def render(db):
         else:
             file_select.set_options(options, value=selected)
 
-    def saved_documents():
-        return {doc['id']: doc['title'] for doc in db.list('documents')}
+    def set_saved_source(document):
+        state['saved_source'] = document is not None
+        document_picker.set_document(document)
+        source.set_enabled(not state['busy'] and not state['saved_source'])
 
-    def refresh_documents():
-        options = saved_documents()
-        document_select.set_options(options, value=document_select.value if document_select.value in options else None)
-
-    def load_document(*, remember=True):
-        if state['busy'] or document_select.value is None:
-            return
-        document = db.document(document_select.value)
+    def load_document(item_id, *, remember=True):
+        if state['busy'] or item_id is None:
+            return False
+        document = db.document(item_id)
         if document is None:
-            refresh_documents()
+            document_picker.tree.refresh(document_picker.selected_id)
             ui.notify('문서가 삭제되었습니다. 다른 문서를 선택하세요.', type='warning')
-            return
+            return False
         content = document['content']
         if len(content.encode('utf-8')) > 2 * 1024 * 1024:
             ui.notify('설정 문서는 2MB 이하로 작성하세요.', type='warning')
-            return
+            return False
         source.set_value(content)
         base.set_value(str(ROOT))
         file_select.set_value(None)
+        set_saved_source(document)
         configure()
         if remember:
             db.set_setting(LAST_BACKUP_DOCUMENT, f"document:{document['id']}")
             ui.notify('저장 문서를 불러왔습니다. 상대 경로가 있다면 설정 기준 폴더를 확인하세요.')
+        return True
 
     async def upload(e):
         if state['busy']:
@@ -118,31 +119,23 @@ def render(db):
                 raise ValueError('설정 문서는 2MB 이하로 작성하세요.')
             source.set_value((await e.file.read()).decode('utf-8-sig'))
             base.set_value(str(ROOT))
-            document_select.set_value(None)
+            set_saved_source(None)
             file_select.set_value(None)
             configure()
             ui.notify('상대 경로가 있다면 설정 기준 폴더를 확인하세요.')
         except (UnicodeError, ValueError) as exc:
             ui.notify(str(exc), type='warning')
 
-    document_options = saved_documents()
     file_options = scan_files()
     kind, _, selection = db.setting(LAST_BACKUP_DOCUMENT).partition(':')
-    restored_document = None
-    if kind == 'document':
-        restored_document = next((item_id for item_id in document_options if str(item_id) == selection), None)
+    restored_document = db.document(selection) if kind == 'document' else None
     restored_file = selection if kind == 'file' and selection in file_options else None
     initial_file = None if restored_document is not None else restored_file or str(SAMPLE_PATH)
 
     with ui.row().classes('w-full items-start gap-6 flex-wrap xl:flex-nowrap'):
         with ui.card().classes('w-full xl:w-1/2 min-w-0'):
             ui.label('프론트메터 설정').classes('text-lg font-semibold')
-            with ui.row().classes('w-full items-center'):
-                document_select = ui.select(document_options, value=restored_document, label='SQLite 저장 문서',
-                                            with_input=True).classes('grow min-w-0')
-                document_load_button = ui.button('불러오기', icon='description', on_click=load_document)
-                document_refresh_button = ui.button(icon='refresh', on_click=refresh_documents).props(
-                    'flat round aria-label="저장 문서 목록 갱신"')
+            document_picker = DocumentPicker(db, load_document)
             with ui.row().classes('w-full items-center'):
                 file_select = ui.select(file_options, value=initial_file, label='백업 MD',
                                         on_change=lambda e: load_file(e.value)).classes('grow min-w-0')
@@ -182,9 +175,10 @@ def render(db):
 
     def busy(value):
         state['busy'] = value
-        for control in (document_select, document_load_button, document_refresh_button,
-                        file_select, uploader, base, source, apply_button, scope, category_select, plan_button, ftp_button):
+        for control in (document_picker.button, file_select, uploader, base,
+                        apply_button, scope, category_select, plan_button, ftp_button):
             control.set_enabled(not value)
+        source.set_enabled(not value and not state['saved_source'])
         execute_button.set_enabled(not value and state['plan'] is not None)
         spinner.set_visibility(value)
 
@@ -295,7 +289,7 @@ def render(db):
     ui.timer(.3, show_progress)
     configure()
     if restored_document is not None:
-        load_document(remember=False)
+        load_document(restored_document['id'], remember=False)
     elif restored_file:
         load_file(restored_file, remember=False)
 

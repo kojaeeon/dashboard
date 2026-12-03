@@ -7,7 +7,8 @@ from app.codegen.service import (
     CodeGenerator, GeneratedFile, GenerationRequest, PreviewGenerator, TARGETS, build_zip,
 )
 from app.common.database import Database
-from app.codegen.frontmatter import markdown_sources, read_work_item, work_item_yaml
+from app.codegen.frontmatter import markdown_sources, read_work_item, saved_markdown_source, work_item_yaml
+from app.common.document_tree import DocumentPicker
 
 
 def render(db: Database, generator: CodeGenerator | None = None):
@@ -102,7 +103,23 @@ def render(db: Database, generator: CodeGenerator | None = None):
             md_status.set_text('직접 입력할 수 있습니다.')
             md_yaml.set_content('')
             return
-        source = md_sources.get(event.value)
+        document_picker.set_document(None)
+        apply_source(md_sources.get(event.value))
+
+    def choose_saved(item_id):
+        if not generate_button.enabled:
+            return False
+        document = db.document(item_id)
+        if document is None:
+            document_picker.tree.refresh(document_picker.selected_id)
+            ui.notify('저장 문서를 찾을 수 없습니다.', type='warning')
+            return False
+        md_select.set_value(None)
+        document_picker.set_document(document)
+        apply_source(saved_markdown_source(document))
+        return True
+
+    def apply_source(source):
         try:
             if source is None:
                 raise ValueError('목록을 새로고침하고 MD를 다시 선택하세요.')
@@ -126,13 +143,13 @@ def render(db: Database, generator: CodeGenerator | None = None):
     async def reload_markdown():
         refresh_md.disable()
         try:
-            sources, warnings = await run.io_bound(markdown_sources, db)
+            sources, warnings = await run.io_bound(markdown_sources, db, include_saved=False)
             md_sources.clear()
             md_sources.update({source.key: source for source in sources})
             md_select.set_value(None)
             md_select.set_options({source.key: source.label for source in sources})
-            md_status.set_text(f'MD {len(sources)}개 · 선택하면 생성 정보가 자동 입력됩니다.'
-                               if sources else 'MD 보기에서 문서를 저장하거나 로컬 폴더를 등록하세요.')
+            if document_picker.selected_id is None:
+                md_status.set_text('저장 문서 또는 로컬 MD를 고르면 생성 정보를 자동 입력합니다.')
             if warnings:
                 ui.notify('일부 폴더를 읽지 못했습니다: ' + '; '.join(warnings), type='warning')
         finally:
@@ -142,8 +159,9 @@ def render(db: Database, generator: CodeGenerator | None = None):
         with ui.column().classes('w-full lg:w-2/5 min-w-0 gap-5'):
             with ui.card().classes('w-full'):
                 ui.label('MD에서 자동 입력').classes('text-lg font-semibold')
+                document_picker = DocumentPicker(db, choose_saved)
                 with ui.row().classes('w-full items-center gap-2'):
-                    md_select = ui.select({}, label='프론트매터 MD 선택', with_input=True,
+                    md_select = ui.select({}, label='로컬 프론트매터 MD 선택', with_input=True,
                                           clearable=True, on_change=apply_markdown).props('outlined').classes('grow min-w-0').mark('code-gen-md')
                     refresh_md = ui.button(icon='refresh', on_click=reload_markdown).props(
                         'flat round aria-label="MD 목록 새로고침"').tooltip('MD 목록 새로고침')
@@ -184,6 +202,7 @@ def render(db: Database, generator: CodeGenerator | None = None):
     # Bind after construction: changes at initialization must not reference later controls.
     for control in (table_name, service_name, korean_name, package_path, *target_checks.values()):
         control.bind_enabled_from(generate_button, 'enabled')
+    document_picker.button.bind_enabled_from(generate_button, 'enabled')
     md_select.bind_enabled_from(generate_button, 'enabled')
     refresh_md.bind_enabled_from(generate_button, 'enabled')
     ui.timer(0.1, reload_markdown, once=True)

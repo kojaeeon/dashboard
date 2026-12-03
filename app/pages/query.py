@@ -6,6 +6,7 @@ from sqlite3 import Error as SQLiteError
 from nicegui import run, ui
 
 from app.common.database import Database
+from app.common.document_tree import DocumentTree, split_title
 from app.common.db2_query import FACTORY_ENV, MAX_ROWS, execute_query, query_html_filename
 from app.common.query_markdown import titled_queries
 
@@ -15,12 +16,13 @@ def render(db: Database):
     result = None
     result_title = '쿼리조회 결과'
     selected_document_id = None
+    preview_document_id = None
     snippets = []
 
     def set_document(document):
         nonlocal selected_document_id, snippets
         selected_document_id = document['id']
-        document_label.set_text(document['title'])
+        document_label.set_text(split_title(document['title']).location)
         snippets = titled_queries(document['content'])
         query_select.set_options({index: title for index, (title, _) in enumerate(snippets)}, value=None)
         query_select.set_enabled(bool(snippets))
@@ -33,22 +35,21 @@ def render(db: Database):
             sql.set_value(statement)
 
     def preview_document(document_id):
+        nonlocal preview_document_id
         document = db.document(document_id) if document_id is not None else None
+        preview_document_id = document['id'] if document else None
+        document_tree.refresh(preview_document_id)
         document_preview.set_value(document['content'] if document else '')
         use_document_button.set_enabled(document is not None)
 
     def open_documents():
-        options = {doc['id']: doc['title'] for doc in db.list('documents')}
-        doc_id = selected_document_id if selected_document_id in options else next(iter(options), None)
-        if document_picker.value == doc_id:
-            preview_document(doc_id)
-        document_picker.set_options(options, value=doc_id)
-        document_picker.set_enabled(bool(options))
-        empty_documents.set_visibility(not options)
+        ids = [doc['id'] for doc in db.document_summaries()]
+        doc_id = selected_document_id if selected_document_id in ids else next(iter(ids), None)
+        preview_document(doc_id)
         document_dialog.open()
 
     def choose_document():
-        document = db.document(document_picker.value)
+        document = db.document(preview_document_id)
         if document is None:
             ui.notify('문서를 찾을 수 없습니다.', type='warning')
             open_documents()
@@ -175,9 +176,8 @@ def render(db: Database):
 
     with ui.dialog() as document_dialog, ui.card().classes('w-full max-w-3xl'):
         ui.label('저장된 MD 보기').classes('text-lg font-semibold')
-        document_picker = ui.select({}, label='저장 문서', on_change=lambda e: preview_document(e.value)).props(
-            'outlined').classes('w-full')
-        empty_documents = ui.label('저장된 MD가 없습니다.')
+        document_tree = DocumentTree(db, preview_document)
+        document_tree.body.classes('max-h-56 overflow-auto')
         document_preview = ui.textarea('MD 본문 미리보기').props('outlined readonly rows=12').classes('w-full font-mono')
         with ui.row().classes('w-full justify-end'):
             ui.button('닫기', on_click=document_dialog.close).props('flat')

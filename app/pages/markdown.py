@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from nicegui import run, ui
 from app.common.database import Database, LAST_MARKDOWN_DOCUMENT
+from app.common.document_tree import DocumentTree, split_title
 from app.common.markdown_viewer import MarkdownViewer, MermaidRenderer
 from app.common.local_library import local_library
 from app.common.document_index import headings
@@ -42,19 +43,25 @@ def render(db: Database):
     ui.label('Markdown Workspace').classes('page-title')
     ui.label('문서와 다이어그램을 한 곳에서 관리하세요.').classes('text-gray-500')
     with ui.row().classes('w-full items-start gap-6 flex-wrap lg:flex-nowrap'):
-        with ui.card().classes('w-full lg:w-64 shrink-0') as library_panel:
-            ui.label('문서').classes('text-lg font-semibold')
-            @ui.refreshable
-            def document_list():
-                for doc in db.list('documents'):
-                    ui.button(doc['title'], on_click=lambda d=doc: open_document(d)).props('flat no-caps').classes('w-full justify-start')
-            document_list()
+        with ui.card().classes('w-full lg:w-80 shrink-0') as library_panel:
+            def select_document(item_id):
+                document = db.document(item_id)
+                if document is None:
+                    document_tree.refresh(state['document_id'])
+                    ui.notify('문서가 삭제되었습니다. 다른 문서를 선택하세요.', type='warning')
+                    return
+                open_document(document)
+
+            document_tree = DocumentTree(db, select_document)
+            ui.separator()
             def new_document():
                 state['generation'] += 1
                 state['local_file'] = None
                 state['document_id'] = None
                 save_location.set_text('저장 위치: SQLite 문서')
                 title.set_value('새 문서')
+                refresh_location()
+                document_tree.refresh()
                 editor.set_value('')
                 preview.refresh()
             def open_local_file(path, *, remember=True):
@@ -70,6 +77,8 @@ def render(db: Database):
                 state['generation'] += 1
                 save_location.set_text(f'저장 위치: {local.path}')
                 title.set_value(path.stem)
+                refresh_location()
+                document_tree.refresh()
                 editor.set_value(local.content)
                 preview.refresh()
                 if remember:
@@ -88,6 +97,8 @@ def render(db: Database):
                 state['generation'] += 1
                 save_location.set_text('저장 위치: SQLite 문서 (불러온 파일의 원본 경로는 제공되지 않습니다)')
                 title.set_value(Path(e.file.name).stem)
+                refresh_location()
+                document_tree.refresh()
                 editor.set_value(normalize_newlines(content))
                 preview.refresh()
             ui.upload(label='MD 불러오기', on_upload=upload, auto_upload=True,
@@ -117,7 +128,7 @@ def render(db: Database):
                         else:
                             state['document_id'] = db.save_document(title.value, content, state['document_id'])
                             db.set_setting(LAST_MARKDOWN_DOCUMENT, f"document:{state['document_id']}")
-                            document_list.refresh()
+                            document_tree.refresh(state['document_id'])
                             ui.notify('문서를 저장했습니다.', type='positive')
                     except (OSError, ValueError, TimeoutError) as exc:
                         ui.notify(str(exc), type='warning')
@@ -131,7 +142,7 @@ def render(db: Database):
                         return
                     print_button.disable()
                     generation = state['generation']
-                    name = (title.value or '').strip() or '문서'
+                    name = export_title().strip() or '문서'
                     try:
                         content = await editor_snapshot()
                         if not isinstance(content, str) or generation != state['generation']:
@@ -160,7 +171,7 @@ def render(db: Database):
                         return
                     odt_button.disable()
                     generation = state['generation']
-                    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', title.value or '').strip(' .') or '문서'
+                    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', export_title()).strip(' .') or '문서'
                     try:
                         content = await editor_snapshot()
                         if not isinstance(content, str) or generation != state['generation']:
@@ -203,13 +214,28 @@ def render(db: Database):
                     if await dialog:
                         db.delete('documents', state['document_id'])
                         new_document()
-                        document_list.refresh()
                 ui.button(icon='delete', on_click=delete_document).props('flat color=negative')
             print_stage = ui.element('div').props('aria-hidden=true').style(
                 'position: fixed; left: -10000px; top: 0; width: 760px; pointer-events: none;')
             odt_stage = ui.element('div').props('aria-hidden=true').style(
                 'position: fixed; left: -10000px; top: 0; width: 760px; pointer-events: none;')
             save_location = ui.label('저장 위치: SQLite 문서').classes('text-xs text-gray-500 break-all')
+            with ui.row().classes('w-full items-center gap-2 rounded-lg border border-slate-500/25 px-3 py-2') as location:
+                ui.icon('folder_open').classes('text-primary')
+                group_location = ui.label('').classes('text-sm font-medium break-all').mark('md-group-location')
+                ui.label('[그룹/하위그룹] 문서 제목').classes('text-xs text-gray-500')
+
+            def refresh_location():
+                location.set_visibility(state['local_file'] is None)
+                info = split_title(title.value or '')
+                group_location.set_text(f'저장될 위치: {info.location}' if info.title else '문서 제목을 입력하세요.')
+
+            title.on_value_change(lambda _: refresh_location())
+            refresh_location()
+
+            def export_title():
+                raw = title.value or ''
+                return split_title(raw).title if state['local_file'] is None else raw
             def set_mode(mode):
                 state['mode'] = mode
                 text_panel.set_visibility(mode == 'text')
@@ -339,6 +365,8 @@ def render(db: Database):
                 state['document_id'] = doc['id']
                 save_location.set_text('저장 위치: SQLite 문서')
                 title.set_value(doc['title'])
+                refresh_location()
+                document_tree.refresh(doc['id'])
                 editor.set_value(normalize_newlines(doc['content']))
                 preview.refresh()
                 if remember:

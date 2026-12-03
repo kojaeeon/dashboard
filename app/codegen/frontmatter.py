@@ -31,10 +31,13 @@ class MarkdownSource:
         return self.content or ''
 
 
-def markdown_sources(db: Database) -> tuple[list[MarkdownSource], list[str]]:
-    sources = [MarkdownSource(f"document:{d['id']}", f"[저장 문서] {d['title']}",
-                              'MD 보기 · 저장 문서', content=d['content'])
-               for d in db.list('documents')]
+def saved_markdown_source(document) -> MarkdownSource:
+    return MarkdownSource(f"document:{document['id']}", f"[저장 문서] {document['title']}",
+                          'MD 보기 · 저장 문서', content=document['content'])
+
+
+def markdown_sources(db: Database, *, include_saved=True) -> tuple[list[MarkdownSource], list[str]]:
+    sources = [saved_markdown_source(d) for d in db.list('documents')] if include_saved else []
     warnings = []
     seen = set()
     for folder in db.folders():
