@@ -28,10 +28,10 @@ class AdoConfig:
 
 class AdoClient:
     """Shared async REST client. Supports Azure DevOps and Server collection URLs."""
-    def __init__(self, config=None, *, transport=None):
+    def __init__(self, config=None, *, transport=None, verify_tls=True):
         self.config = config or AdoConfig.from_env()
-        verify = True
-        if sys.platform == 'win32' and not (os.getenv('SSL_CERT_FILE') or os.getenv('SSL_CERT_DIR')):
+        verify = verify_tls
+        if verify_tls and sys.platform == 'win32' and not (os.getenv('SSL_CERT_FILE') or os.getenv('SSL_CERT_DIR')):
             # The Windows trust store can include the organization's internal CA.
             verify = ssl.create_default_context()
         self._client = httpx.AsyncClient(

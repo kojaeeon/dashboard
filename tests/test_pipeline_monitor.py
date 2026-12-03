@@ -142,6 +142,21 @@ def test_windows_ado_prefers_system_ca_unless_bundle_is_configured(monkeypatch, 
         assert verification.check_hostname
 
 
+@pytest.mark.parametrize(('setting', 'expected'), [(None, False), ('0', False), ('1', True)])
+def test_work_pipeline_tls_policy_does_not_change_shared_client(monkeypatch, tmp_path, setting, expected):
+    monkeypatch.setattr(ado_client, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(ado_client.AdoConfig, 'from_env', classmethod(lambda cls: CONFIG))
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: kwargs)
+    if setting is None:
+        monkeypatch.delenv('ADO_PIPELINE_VERIFY_TLS', raising=False)
+    else:
+        monkeypatch.setenv('ADO_PIPELINE_VERIFY_TLS', setting)
+
+    monitor = PipelineMonitor(Database(tmp_path / 'dashboard.db'))
+    assert monitor.client_factory()._client['verify'] is expected
+    assert AdoClient(CONFIG)._client['verify'] is True
+
+
 @pytest.mark.parametrize(('failure', 'message'), [
     ('certificate', 'HTTPS 인증서'), (403, r'Build \(Read\)'), (404, 'ADO_PROJECT'),
 ])

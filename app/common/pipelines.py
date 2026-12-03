@@ -245,8 +245,14 @@ class PipelineStore:
             return dict(row) if row else None
 
 
+def pipeline_client():
+    # The Work pipeline monitor has its own TLS policy; leave shared ADO clients unchanged.
+    verify_tls = os.getenv('ADO_PIPELINE_VERIFY_TLS', '0').strip().lower() not in {'0', 'false'}
+    return AdoClient(verify_tls=verify_tls)
+
+
 class PipelineMonitor:
-    def __init__(self, db, *, client_factory=AdoClient, notifier=send_popup):
+    def __init__(self, db, *, client_factory=pipeline_client, notifier=send_popup):
         self.store = PipelineStore(db)
         self.client_factory = client_factory
         self.notifier = notifier

@@ -110,7 +110,7 @@ WIQL과 작업 항목 상세 조회는 `requests`를 `asyncio.to_thread()`로 �
 ### Work 파이프라인 감시
 
 - Work에서 ADO의 `Definition ID`와 표시 이름을 등록하세요. 브랜치를 비워두면 전체를 감시하고, `develop` 또는 `release/*`로 범위를 좁힐 수 있습니다.
-- 기존 ADO 설정을 사용하며 PAT에 **Build (Read)** 권한이 필요합니다. Build API는 프로젝트 경로를 붙이고 HTTPS 인증서를 검증합니다. Windows에서는 시스템 인증서 저장소를 사용합니다. 별도 CA 번들이 필요한 경우 PEM 파일을 준비해 `SSL_CERT_FILE` 환경변수에 지정하세요.
+- 기존 ADO 설정을 사용하며 PAT에 **Build (Read)** 권한이 필요합니다. Build API는 프로젝트 경로를 붙입니다. Work 파이프라인 감시(실행 목록, 단계, 로그)는 기본적으로 HTTPS 인증서를 검증하지 않으므로 신뢰할 수 있는 사내 ADO에만 연결하세요. `.env`에 `ADO_PIPELINE_VERIFY_TLS=1`을 넣고 재시작하면 검증을 다시 켭니다. 검증을 켜면 Windows 시스템 인증서 저장소 또는 `SSL_CERT_FILE`에 지정한 PEM 번들을 사용합니다. 이 설정은 다른 ADO 기능에는 적용되지 않습니다.
 - 대시보드 프로세스가 실행되는 동안 15초마다 결과를 확인합니다. Work 탭을 닫아도 감시는 계속됩니다. **웹페이지 열기**는 등록한 URL 또는 ADO 파이프라인을 새 탭에 엽니다.
 - Windows 사용자 세션에서 대시보드를 실행하면 `hotkeys.exe notify`로 알림을 띄웁니다. 실행 파일이 PATH에 없으면 `DASHBOARD_HOTKEYS_EXE`에 절대 경로를 지정하세요. 새 완료 건에 대해 선택한 결과만 알리고, 알림 이력을 SQLite에 저장합니다.
 
