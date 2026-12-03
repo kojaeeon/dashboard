@@ -62,14 +62,14 @@ async def execute_file(source, output, base_url=None, headed=None, browser_confi
                         current['status'] = 'failed'
                         current['error'] = str(exc)
                         try:
-                            await accelerator.page.screenshot(path=str(output / 'failure.png'), full_page=True, timeout=5000)
+                            await accelerator.capture_screenshot('failure.png', timeout=5000)
                         except Exception:
                             pass
                         raise
                     finally:
                         current['duration_ms'] = round((time.monotonic() - started) * 1000)
                         publish()
-                await accelerator.page.screenshot(path=str(output / 'final.png'), full_page=True)
+                await accelerator.capture_screenshot('final.png')
                 report['status'] = 'passed'
             finally:
                 try:

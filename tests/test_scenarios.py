@@ -95,6 +95,15 @@ def run_worker(tmp_path, base_url, steps):
     return process, json.loads((output / 'result.json').read_text(encoding='utf-8')), output
 
 
+def assert_evidence(path, expected_url):
+    from PIL import Image
+
+    with Image.open(path) as screenshot:
+        screenshot.load()
+        assert screenshot.info['Page URL'] == expected_url
+        assert screenshot.getpixel((0, 0)) == (233, 238, 245)
+
+
 def test_real_browser_input_frame_popup_and_evidence(tmp_path, fixture_site):
     process, report, output = run_worker(tmp_path, fixture_site, '''
   - {action: text, label: Name, value: "KJA 테스트"}
@@ -110,7 +119,8 @@ def test_real_browser_input_frame_popup_and_evidence(tmp_path, fixture_site):
     assert process.returncode == 0, report
     assert report['status'] == 'passed'
     assert all(step['status'] == 'passed' for step in report['steps'])
-    assert (output / '009-screenshot.png').stat().st_size > 0
+    assert_evidence(output / '009-screenshot.png', fixture_site + '/popup')
+    assert_evidence(output / 'final.png', fixture_site + '/popup')
     assert (output / 'trace.zip').stat().st_size > 0
 
 
@@ -121,7 +131,7 @@ def test_real_failure_stops_flow_and_captures(tmp_path, fixture_site):
 ''')
     assert process.returncode == 1
     assert [s['status'] for s in report['steps']] == ['failed', 'skipped']
-    assert (output / 'failure.png').stat().st_size > 0
+    assert_evidence(output / 'failure.png', fixture_site + '/')
     assert (output / 'trace.zip').stat().st_size > 0
 
 

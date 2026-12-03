@@ -7,6 +7,7 @@ from urllib.parse import urljoin, urlparse
 
 from playwright.async_api import expect
 from app.testing.scenario import Step
+from app.testing.screenshot import write_evidence_screenshot
 
 
 class PlaywrightAccelerator:
@@ -76,6 +77,11 @@ class PlaywrightAccelerator:
         except asyncio.TimeoutError as exc:
             raise TimeoutError(f'js: 실행 제한 시간({timeout}ms)을 초과했습니다.') from exc
 
+    async def capture_screenshot(self, name, *, timeout=None):
+        page = self.page
+        png = await page.screenshot(type='png', full_page=True, timeout=timeout or self.timeout)
+        await asyncio.to_thread(write_evidence_screenshot, png, self.output_dir / name, page.url)
+
     async def execute(self, step: Step, number: int):
         timeout = step.timeout or self.timeout
         action = step.action
@@ -93,7 +99,7 @@ class PlaywrightAccelerator:
             self.scope = self.page
             return 'main_frame', None
         if action == 'screenshot':
-            await self.page.screenshot(path=str(self.output_dir / f'{number:03d}-screenshot.png'), full_page=True)
+            await self.capture_screenshot(f'{number:03d}-screenshot.png', timeout=timeout)
             return 'screenshot', None
         if action == 'js':
             return 'js', await self.evaluate(step, timeout)

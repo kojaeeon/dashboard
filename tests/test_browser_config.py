@@ -1,9 +1,11 @@
 import json
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
+from PIL import Image
 
 from app.testing.scenario import BrowserConfig, effective_browser, parse_browser_config, parse_scenario
 
@@ -65,7 +67,9 @@ async def test_worker_applies_engine_path_viewport_and_timeout(tmp_path, monkeyp
     executable = tmp_path / 'msedge.exe'
     executable.touch()
     config = parse_browser_config(BROWSER_MD).model_copy(update={'executable_path': str(executable)})
-    page = SimpleNamespace(goto=AsyncMock(), screenshot=AsyncMock())
+    png = BytesIO()
+    Image.new("RGB", (100, 30)).save(png, format="PNG")
+    page = SimpleNamespace(goto=AsyncMock(), url=config.base_url, screenshot=AsyncMock(return_value=png.getvalue()))
     context = SimpleNamespace(new_page=AsyncMock(return_value=page),
                               tracing=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
                               set_default_timeout=MagicMock(), set_default_navigation_timeout=MagicMock())
@@ -81,6 +85,8 @@ async def test_worker_applies_engine_path_viewport_and_timeout(tmp_path, monkeyp
     browser.new_context.assert_awaited_once_with(viewport={'width': 1920, 'height': 1080})
     context.set_default_timeout.assert_called_once_with(15000)
     context.set_default_navigation_timeout.assert_called_once_with(15000)
+    assert page.screenshot.await_count == 2
+    page.screenshot.assert_awaited_with(type="png", full_page=True, timeout=15000)
 
 
 @pytest.mark.asyncio
