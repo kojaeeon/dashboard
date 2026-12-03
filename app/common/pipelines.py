@@ -120,9 +120,12 @@ def send_popup(title, message):
     if os.name != 'nt':
         raise OSError('Windows 데스크톱에서만 Hotkeys 팝업을 표시할 수 있습니다.')
     configured = os.getenv('DASHBOARD_HOTKEYS_EXE', '').strip()
-    executable = shutil.which(configured or 'hotkeys.exe')
+    command = configured or 'hotkeys.exe'
+    executable = command if os.path.dirname(command) and os.path.isfile(command) else shutil.which(command)
     if not executable:
-        raise OSError('hotkeys.exe를 찾을 수 없습니다. DASHBOARD_HOTKEYS_EXE를 설정하세요.')
+        if configured:
+            raise OSError(f'알림 실행 파일을 찾을 수 없습니다. DASHBOARD_HOTKEYS_EXE={configured}')
+        raise OSError('DASHBOARD_HOTKEYS_EXE가 로드되지 않았고 PATH에서 hotkeys.exe를 찾을 수 없습니다.')
     subprocess.Popen([os.path.abspath(executable), 'notify', '--title', title, '--message', message],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

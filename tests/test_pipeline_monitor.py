@@ -180,15 +180,27 @@ async def test_build_connection_errors_identify_the_failing_layer(failure, messa
 
 def test_hotkeys_popup_uses_direct_arguments(tmp_path, monkeypatch):
     calls = []
-    path = str(tmp_path / 'hotkeys.exe')
-    monkeypatch.setenv('DASHBOARD_HOTKEYS_EXE', path)
+    folder = tmp_path / 'Hotkeys portable'
+    folder.mkdir()
+    path = folder / 'hotkeys.exe'
+    path.touch()
+    monkeypatch.setenv('DASHBOARD_HOTKEYS_EXE', str(path))
     monkeypatch.setattr(pipelines, 'os', type('WindowsOS', (), {'name': 'nt', 'getenv': os.getenv, 'path': os.path}))
-    monkeypatch.setattr(pipelines.shutil, 'which', lambda value: path if value == path else None)
+    monkeypatch.setattr(pipelines.shutil, 'which', lambda _: None)
     monkeypatch.setattr(pipelines.subprocess, 'Popen', lambda args, **kwargs: calls.append((args, kwargs)))
     pipelines.send_popup('실패', '실행 #3\nDev')
     args, kwargs = calls[0]
-    assert args == [path, 'notify', '--title', '실패', '--message', '실행 #3\nDev']
+    assert args == [str(path), 'notify', '--title', '실패', '--message', '실행 #3\nDev']
     assert not kwargs.get('shell')
+
+    path.unlink()
+    with pytest.raises(OSError) as error:
+        pipelines.send_popup('실패', '실행 #3\nDev')
+    assert str(path) in str(error.value)
+
+    monkeypatch.delenv('DASHBOARD_HOTKEYS_EXE')
+    with pytest.raises(OSError, match='로드되지 않았고 PATH'):
+        pipelines.send_popup('실패', '실행 #3\nDev')
 
 
 async def test_work_page_keeps_wiql_and_saves_watch(user, tmp_path):
