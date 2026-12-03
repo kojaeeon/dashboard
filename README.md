@@ -150,9 +150,10 @@ ADO는 MockTransport로 테스트하며 실제 사내 ADO 연결은 `.env` 구�
 ```
 
 UI_TEST의 **SQLite 저장 문서**에서 그룹 트리의 문서를 선택합니다. 등록 폴더의 MD나 기본 예시는 별도의 **시나리오 선택**에서 고릅니다.
-MD를 직접 업로드할 수도 있습니다. 시나리오 문서 미리보기에는 프론트매터의 `browser`와 `step`만 읽기 전용으로 표시합니다.
+MD를 직접 업로드할 수도 있습니다. 시나리오 문서 미리보기에는 프론트매터의 `browser`, 시작 URL 후보, `step`을 읽기 전용으로 표시합니다.
 문서를 불러온 뒤 **단계 확인 → 테스트 실행**을 누르세요.
 실행 전 시작 URL과 브라우저 표시 여부를 변경할 수 있습니다.
+`dev_url`, `test_url`처럼 `_url`로 끝나는 주소를 시나리오 MD의 `browser` 아래 또는 프론트매터 최상위에 추가하면 **시작 URL 선택**에 표시됩니다.
 마지막으로 불러온 브라우저 MD 설정은 SQLite에 저장되어 새로고침 후 복원됩니다. 브라우저 MD 선택을 지우면 시나리오의 `browser` 설정을 사용합니다.
 
 기본 예시는 `examples/ui-test-smoke.md`입니다. 기존 `workItem` / `step` 형식을 사용합니다.
@@ -163,6 +164,8 @@ workItem:
   serviceNm: 고객 조회
 browser:
   base_url: http://127.0.0.1:8080
+  dev_url: https://dev.example.test/app/
+  test_url: https://qa.example.test/app/
   timeout: 10000
   headless: false
 step:

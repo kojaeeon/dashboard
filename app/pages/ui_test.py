@@ -13,6 +13,7 @@ SAMPLE_PATH = ROOT / 'examples' / 'ui-test-smoke.md'
 GUIDE_PATH = ROOT / 'docs' / 'ui-test-actions.md'
 BROWSER_SETTING = 'ui_test.last_browser'
 UPLOADED_BROWSER = 'uploaded'
+DEFAULT_START_URL = 'base_url'
 
 
 def render(db):
@@ -24,6 +25,8 @@ def render(db):
     stopping = False
     browser_override = None
     browser_error = False
+    start_urls = {}
+    applied_browser = None
     scenario_source = SAMPLE_PATH.read_text(encoding='utf-8')
     kind, _, saved_doc_id = db.setting(LAST_UI_TEST_DOCUMENT).partition(':')
     restored_document = db.document(saved_doc_id) if kind == 'document' else None
@@ -70,11 +73,30 @@ def render(db):
             value = file_select.value
             file_select.set_options(options, value=value if value in options else None)
 
-    def sync_browser(scenario):
-        config = effective_browser(scenario.browser, browser_override)
-        base_url.set_value(config.base_url)
-        headed.set_value(not config.headless)
-        browser_preview.set_content(config.model_dump_json(indent=2))
+    def choose_start_url(key):
+        if key not in start_urls or applied_browser is None:
+            return
+        value = start_urls[key]
+        base_url.set_value(value)
+        if key == DEFAULT_START_URL:
+            base_url.props(remove='readonly')
+        else:
+            base_url.props('readonly')
+        browser_preview.set_content(applied_browser.model_copy(update={'base_url': value}).model_dump_json(indent=2))
+
+    def sync_browser(scenario, *, reset_start_url=False):
+        nonlocal applied_browser, start_urls
+        applied_browser = effective_browser(scenario.browser, browser_override)
+        start_urls = {DEFAULT_START_URL: applied_browser.base_url, **scenario.start_urls}
+        options = {key: ('기본 (base_url) / 직접 입력' if key == DEFAULT_START_URL else key)
+                   for key in start_urls}
+        selected = start_url_select.value
+        if reset_start_url or selected not in options:
+            selected = DEFAULT_START_URL
+        start_url_select.set_options(options, value=selected)
+        start_url_select.set_visibility(bool(scenario.start_urls))
+        choose_start_url(selected)
+        headed.set_value(not applied_browser.headless)
 
     def apply_browser(config):
         nonlocal browser_override, browser_error
@@ -174,7 +196,13 @@ def render(db):
         source_preview.set_content(preview)
         scenario = validate()
         if scenario:
-            sync_browser(scenario)
+            sync_browser(scenario, reset_start_url=True)
+        else:
+            start_url_select.set_options({}, value=None)
+            start_url_select.set_visibility(False)
+            base_url.props(remove='readonly')
+            base_url.set_value('')
+            browser_preview.set_content('')
 
     def load_saved_document(item_id, *, remember=True):
         if session.running:
@@ -255,9 +283,12 @@ def render(db):
                                            '시나리오의 browser 설정을 사용합니다.').classes('text-sm whitespace-pre-wrap break-all')
                 with ui.expansion('적용할 브라우저 설정', icon='settings').classes('w-full'):
                     browser_preview = ui.code('', language='json').classes('w-full')
-            with ui.card().classes('w-full'):
+            with ui.card().classes('w-full').mark('ui-test-run-settings'):
                 scenario_title = ui.label('').classes('text-lg font-semibold')
-                base_url = ui.input('시작 URL', value='http://127.0.0.1:8080').classes('w-full')
+                start_url_select = ui.select({}, label='시작 URL 선택',
+                                             on_change=lambda e: choose_start_url(e.value)).classes('w-full').mark('ui-test-start-url-select')
+                start_url_select.set_visibility(False)
+                base_url = ui.input('시작 URL').classes('w-full').mark('ui-test-start-url')
                 headed = ui.switch('브라우저 표시', value=True)
                 with ui.row().classes('items-center'):
                     run_button = ui.button('테스트 실행', icon='play_arrow')
@@ -274,7 +305,7 @@ def render(db):
             evidence = ui.column().classes('w-full')
 
     def controls(enabled):
-        for element in (run_button, document_picker.button, file_select, scenario_refresh, uploader, base_url, headed,
+        for element in (run_button, document_picker.button, file_select, scenario_refresh, uploader, start_url_select, base_url, headed,
                         browser_select, browser_upload, browser_refresh):
             element.set_enabled(enabled)
         stop_button.set_enabled(not enabled)
@@ -290,7 +321,9 @@ def render(db):
         evidence.clear()
         controls(False)
         try:
-            run_id = await run.io_bound(session.start, scenario_source, base_url.value, headed.value, browser_override)
+            selected = start_url_select.value
+            url = start_urls[selected] if selected != DEFAULT_START_URL and selected in start_urls else base_url.value
+            run_id = await run.io_bound(session.start, scenario_source, url, headed.value, browser_override)
             message.set_text(f'실행 준비 중 · {run_id}')
             output_label.set_text(str(session.output))
             poller.activate()

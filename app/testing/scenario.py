@@ -1,7 +1,7 @@
 """Validate executable frontmatter before starting a browser."""
 import re
 from typing import Literal
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 import yaml
@@ -110,6 +110,7 @@ class Scenario:
     work_item: dict
     browser: BrowserConfig
     steps: list[Step]
+    start_urls: dict[str, str] = field(default_factory=dict)
 
 
 def _scenario_metadata(markdown: str) -> dict:
@@ -127,9 +128,33 @@ def _scenario_metadata(markdown: str) -> dict:
     return metadata
 
 
+def _is_start_url(key) -> bool:
+    return isinstance(key, str) and key.endswith('_url') and key != 'base_url'
+
+
+def _browser_and_start_urls(metadata: dict) -> tuple[BrowserConfig, dict[str, str]]:
+    settings = metadata.get('browser', {})
+    browser_values = settings
+    start_urls = {key: (key, value) for key, value in metadata.items() if _is_start_url(key)}
+    if isinstance(settings, dict):
+        browser_values = {key: value for key, value in settings.items() if not _is_start_url(key)}
+        start_urls.update({key: (f'browser.{key}', value) for key, value in settings.items() if _is_start_url(key)})
+
+    validated = {}
+    for key, (location, value) in start_urls.items():
+        if not isinstance(value, str):
+            raise ValueError(f'{location}: 시작 URL을 문자열로 입력하세요.')
+        try:
+            validated[key] = validate_base_url(value.strip())
+        except ValueError as exc:
+            raise ValueError(f'{location}: {exc}') from exc
+    return BrowserConfig.model_validate(browser_values), validated
+
+
 def scenario_preview(markdown: str) -> str:
     metadata = _scenario_metadata(markdown)
-    preview = {key: metadata[key] for key in ('browser', 'step') if key in metadata}
+    preview = {key: value for key, value in metadata.items() if _is_start_url(key)}
+    preview.update({key: metadata[key] for key in ('browser', 'step') if key in metadata})
     if not preview:
         return ''
     return yaml.safe_dump(preview, allow_unicode=True, sort_keys=False)
@@ -142,20 +167,25 @@ def parse_scenario(markdown: str) -> Scenario:
         if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= 500:
             raise ValueError('step에 1~500개 단계가 필요합니다.')
         steps = [Step.model_validate(step) for step in raw_steps]
-        browser = BrowserConfig.model_validate(metadata.get('browser', {}))
-        validate_base_url(browser.base_url)
+        browser, start_urls = _browser_and_start_urls(metadata)
         work_item = metadata.get('workItem', {})
         if not isinstance(work_item, dict):
             raise ValueError('workItem은 key: value 형식이어야 합니다.')
         title = metadata.get('title') or work_item.get('serviceNm') or work_item.get('menu') or 'UI 시나리오'
-        return Scenario(str(title), work_item, browser, steps)
+        return Scenario(str(title), work_item, browser, steps, start_urls)
     except (ValidationError, RecursionError) as exc:
         raise ValueError(f'프론트메터 검증 실패: {exc}') from exc
 
 
 def validate_base_url(value):
-    parsed = urlparse(value)
-    if parsed.scheme not in {'http', 'https'} or not parsed.netloc:
-        raise ValueError('시작 URL은 http:// 또는 https:// 주소여야 합니다.')
+    try:
+        if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == chr(127) for c in value):
+            raise ValueError
+        parsed = urlparse(value)
+        if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+            raise ValueError
+        _ = parsed.port  # urllib validates the port when accessed.
+    except ValueError as exc:
+        raise ValueError('시작 URL은 올바른 http:// 또는 https:// 주소여야 합니다.') from exc
     return value
 
