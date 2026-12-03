@@ -52,7 +52,7 @@ def render(db: Database):
                     return
                 open_document(document)
 
-            document_tree = DocumentTree(db, select_document)
+            document_tree = DocumentTree(db, select_document, compact=True)
             ui.separator()
             def new_document():
                 state['generation'] += 1

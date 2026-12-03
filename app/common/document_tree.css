@@ -1,0 +1,116 @@
+.md-compact-tree {
+  --md-tree-text: #263f5e;
+  --md-tree-muted: #586f8b;
+  --md-tree-rule: #dbe5f2;
+  --md-tree-count-bg: #edf3fa;
+  --md-tree-select: #e7f1ff;
+  --md-tree-accent: #286bbb;
+  --md-tree-active-text: #164b87;
+  color: var(--md-tree-text);
+  gap: 6px;
+}
+.body--dark .md-compact-tree {
+  --md-tree-text: #d9e5f6;
+  --md-tree-muted: #a5b8d1;
+  --md-tree-rule: #3a4a61;
+  --md-tree-count-bg: #27374d;
+  --md-tree-select: #233f61;
+  --md-tree-accent: #87baff;
+  --md-tree-active-text: #d0e5ff;
+}
+.md-compact-tree .md-tree-heading {
+  font-size: 14px;
+  font-weight: 650;
+  gap: 8px;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid var(--md-tree-rule);
+}
+.md-compact-tree .md-tree-total {
+  background: var(--md-tree-count-bg);
+  color: var(--md-tree-muted);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+.md-compact-tree .md-tree-body {
+  max-height: min(50vh, 480px);
+  overflow-y: auto;
+  display: block;
+}
+.md-compact-tree .md-tree-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.md-compact-tree .md-tree-group > .q-expansion-item__container > .q-item {
+  min-height: 32px;
+  padding: 0 6px 0 2px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.md-compact-tree .md-tree-group > .q-expansion-item__container > .q-item > .q-item__section--side:last-child {
+  order: -1;
+  padding: 0 5px 0 0;
+  color: var(--md-tree-muted);
+}
+/* NiceGUI inserts a padded wrapper inside every Quasar expansion. */
+.md-compact-tree .md-tree-group .nicegui-expansion-content {
+  padding: 0;
+  gap: 0;
+}
+.md-compact-tree .q-expansion-item__toggle-icon { font-size: 15px; }
+.md-compact-tree .q-expansion-item__toggle-icon--rotated { transform: rotate(90deg); }
+.md-compact-tree .md-tree-group-icon {
+  font-size: 16px;
+  color: #a96c11;
+  margin-right: 6px;
+}
+.body--dark .md-compact-tree .md-tree-group-icon { color: #edbb59; }
+.md-compact-tree .md-tree-group-label { min-width: 0; font-weight: 600; }
+.md-compact-tree .md-tree-group-count {
+  color: var(--md-tree-muted);
+  font-size: 11px;
+  padding: 0 0 0 6px;
+}
+.md-compact-tree .md-tree-children {
+  gap: 0;
+  padding-left: 13px;
+  border-left: 1px solid var(--md-tree-rule);
+}
+.md-compact-tree .md-tree-doc {
+  letter-spacing: normal;
+  min-height: 32px;
+  padding: 0 7px 0 22px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1.25;
+  color: var(--md-tree-text);
+}
+.md-compact-tree .md-tree-doc .q-icon {
+  font-size: 16px;
+  color: var(--md-tree-muted);
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+.md-compact-tree .md-tree-doc .q-btn__content {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.md-compact-tree .md-tree-doc .q-btn__content .block {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-compact-tree .md-tree-doc[aria-current="true"] {
+  box-shadow: inset 2px 0 var(--md-tree-accent);
+  background: var(--md-tree-select);
+  color: var(--md-tree-active-text);
+  font-weight: 650;
+}
+.md-compact-tree .md-tree-doc[aria-current="true"] .q-icon {
+  color: var(--md-tree-active-text);
+}
+.md-compact-tree .md-tree-empty { padding: 6px 2px; font-size: 13px; color: var(--md-tree-muted); }

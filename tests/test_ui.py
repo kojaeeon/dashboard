@@ -64,7 +64,9 @@ async def test_backup_restores_file_and_saved_document_without_a_plan(user, tmp_
     user.find(kind=ui.button, content='SQLite 저장 문서').click()
     user.find(kind=ui.expansion, content='업무 · 1').click()
     user.find(kind=ui.expansion, content='백업 · 1').click()
-    user.find(marker=f'saved-md-{doc_id}').click()
+    item = user.find(marker=f'saved-md-{doc_id}')
+    assert all('md-tree-doc' not in element.classes for element in item.elements)
+    item.click()
     db.save_document('[운영/보관] 백업 문서', document, doc_id)
     await user.open('/restore-backup')
     await user.should_see('운영 › 보관 › 백업 문서')
@@ -99,8 +101,11 @@ async def test_markdown_group_preview_save_move_and_reload(user, tmp_path):
         assert group.value is True
     title.set_value('[개발 참고] 001-정기점검_설계')
     user.find(kind=ui.button, content='저장').click()
-    await user.should_see('개발 참고 · 1')
-    await user.should_not_see('정기점검 · 1')
+    await user.should_see(kind=ui.label, content='개발 참고')
+    await user.should_not_see(kind=ui.expansion, content='정기점검 · 1')
+    selected = next(iter(user.find(marker=f'saved-md-{doc_id}').elements))
+    assert 'md-tree-doc' in selected.classes
+    assert selected.props['aria-current'] == 'true'
     assert db.document(doc_id)['title'] == '[개발 참고] 001-정기점검_설계'
     assert db.document(doc_id)['content'] == '# 본문 유지'
     assert len(db.document_summaries()) == 1
