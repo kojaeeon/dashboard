@@ -65,7 +65,7 @@ async def test_backup_restores_file_and_saved_document_without_a_plan(user, tmp_
     user.find(kind=ui.expansion, content='업무 · 1').click()
     user.find(kind=ui.expansion, content='백업 · 1').click()
     item = user.find(marker=f'saved-md-{doc_id}')
-    assert all('md-tree-doc' not in element.classes for element in item.elements)
+    assert all('md-tree-doc' in element.classes for element in item.elements)
     item.click()
     db.save_document('[운영/보관] 백업 문서', document, doc_id)
     await user.open('/restore-backup')
@@ -388,7 +388,7 @@ async def test_query_menu_previews_and_registers_markdown_then_exports_a_selecte
 
     db = Database(str(tmp_path / 'query.db'))
     existing = '### 기존 조회\n```sql\nVALUES (1)\n```'
-    db.save_document('기존 문서', existing)
+    doc_id = db.save_document('기존 문서', existing)
     new_content = '### 신규 조회\n```sql\nSELECT 2\n```'
     executed = []
     downloads = []
@@ -412,6 +412,9 @@ async def test_query_menu_previews_and_registers_markdown_then_exports_a_selecte
 
     await user.open('/query')
     user.find(kind=ui.button, content='저장된 MD 보기').click()
+    item = next(iter(user.find(marker=f'saved-md-{doc_id}').elements))
+    assert 'md-tree-doc' in item.classes
+    assert item.props['aria-current'] == 'true'
     preview = next(iter(user.find(kind=ui.textarea, content='MD 본문 미리보기').elements))
     assert preview.value == existing
     user.find('이 문서 선택').click()

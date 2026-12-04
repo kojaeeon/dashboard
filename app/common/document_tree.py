@@ -156,10 +156,11 @@ class DocumentPicker:
         self.db = db
         self.on_select = on_select
         self.selected_id = None
-        with ui.dialog() as self.dialog, ui.card().classes('w-[min(32rem,90vw)] max-h-[75vh] overflow-auto'):
+        with ui.dialog() as self.dialog, ui.card().classes(
+                'w-[min(32rem,90vw)] max-h-[75vh] overflow-auto gap-2 p-3'):
             ui.label('SQLite 저장 문서 읽기 전용').classes('text-sm text-gray-500')
-            self.tree = DocumentTree(db, self._choose)
-            ui.button('닫기', on_click=self.dialog.close).props('flat')
+            self.tree = DocumentTree(db, self._choose, compact=True)
+            ui.button('닫기', on_click=self.dialog.close).props('flat dense').classes('self-end')
         with ui.row().classes('w-full items-center gap-2'):
             self.button = ui.button('SQLite 저장 문서', icon='account_tree', on_click=self.open).props('outline no-caps')
             self.label = ui.label('').classes('text-sm text-gray-500 break-all')

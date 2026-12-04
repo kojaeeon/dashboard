@@ -67,7 +67,9 @@ async def test_md_selection_fills_inputs_and_invalidates_zip(user, tmp_path):
     await user.should_see('저장 문서 또는 로컬 MD를 고르면 생성 정보를 자동 입력합니다.')
     user.find(kind=ui.button, content='SQLite 저장 문서').click()
     user.find(kind=ui.expansion, content='업무 · 1').click()
-    user.find(kind=ui.button, content='BC1질의서').click()
+    item = user.find(kind=ui.button, content='BC1질의서')
+    assert all('md-tree-doc' in element.classes for element in item.elements)
+    item.click()
     await user.should_see('생성 정보 4개를 자동 입력했습니다. 입력값은 직접 수정할 수 있습니다.')
     fields = {e.label: e for e in user.find(kind=ui.input).elements}
     assert fields['테이블명 *'].value == 'KAML.CDD_BC1_INQRY_DOC'

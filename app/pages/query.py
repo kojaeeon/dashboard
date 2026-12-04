@@ -176,8 +176,8 @@ def render(db: Database):
 
     with ui.dialog() as document_dialog, ui.card().classes('w-full max-w-3xl'):
         ui.label('저장된 MD 보기').classes('text-lg font-semibold')
-        document_tree = DocumentTree(db, preview_document)
-        document_tree.body.classes('max-h-56 overflow-auto')
+        document_tree = DocumentTree(db, preview_document, compact=True)
+        document_tree.body.style('max-height: min(32vh, 14rem)')
         document_preview = ui.textarea('MD 본문 미리보기').props('outlined readonly rows=12').classes('w-full font-mono')
         with ui.row().classes('w-full justify-end'):
             ui.button('닫기', on_click=document_dialog.close).props('flat')
