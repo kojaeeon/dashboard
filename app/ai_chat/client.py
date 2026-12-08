@@ -8,6 +8,8 @@ import re
 import subprocess
 from datetime import datetime, timezone
 
+from app.ai_chat.history import MAX_CONTEXT
+
 MAX_IMAGE = 5 * 1024 * 1024
 MAX_EVENT = 1024 * 1024
 MAX_GOAL = 4000
@@ -48,7 +50,7 @@ class Settings:
         return str(path)
 
     def command(self, operation):
-        if operation not in ('list', 'ai-check', 'ai-models', 'ai-ask'):
+        if operation not in ('list', 'ai-check', 'ai-models', 'ai-ask', 'ai-ask-context'):
             raise ValueError('지원하지 않는 작업입니다.')
         if operation == 'list':
             return [self.tool(), 'list']
@@ -100,12 +102,16 @@ def save_catalog(db, event):
     return rows, now
 
 
-def request_bytes(goal, model, data):
+def request_bytes(goal, model, data, context=b''):
     if not 1 <= len(goal.strip()) <= MAX_GOAL or not MODEL.fullmatch(model) or len(model) > 160:
         raise ValueError('질문(최대 4,000자)과 모델을 확인하세요.')
     mime = image_type(data) if data else None
-    return json.dumps({'goal': goal.strip(), 'model': model, 'mime': mime, 'size': len(data)},
-                      ensure_ascii=False, separators=(',', ':')).encode() + b'\n' + data
+    if len(context) > MAX_CONTEXT:
+        raise ValueError('이전 맥락은 최대 1MB까지 보낼 수 있어요.')
+    meta = {'goal': goal.strip(), 'model': model, 'mime': mime, 'size': len(data)}
+    if context:
+        meta['context_size'] = len(context)
+    return json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode() + b'\n' + context + data
 
 
 class Link:

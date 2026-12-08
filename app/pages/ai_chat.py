@@ -3,11 +3,13 @@ import base64
 from datetime import datetime
 import json
 from io import BytesIO
+import sqlite3
 from PIL import Image
 from nicegui import ui
 
 from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, load_catalog,
                                 request_bytes, save_catalog)
+from app.ai_chat.history import History
 from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, render_answer
 
 
@@ -22,22 +24,28 @@ def render(db, *, local=False):
     filename = ''
     active = None
     answer_raw = ''
+    history = History(db)
+    thread = None
+    visible = []
+    draft_revision = 0
     ui.add_css(ANSWER_CSS)
 
     async def perform(operation, payload=b'', *, draft=None):
         nonlocal active, models, updated, answer_raw
         if active is not None:
             return
+        asking = operation in ('ai-ask', 'ai-ask-context')
+        answer_raw = '' if asking else answer_raw
         try:
             command = (draft or settings).command(operation)
             active = Link()
-            busy(True, operation == 'ai-ask')
+            busy(True, asking)
             if operation != 'list':
                 set_status('연결 확인 중…' if operation == 'ai-check' else
                            '모델 목록 조회 중…' if operation == 'ai-models' else '전송 준비 중…')
             terminal = False
             ports = []
-            async for event in active.events(command, payload, cancelable=operation == 'ai-ask'):
+            async for event in active.events(command, payload, cancelable=asking):
                 kind = event.get('type')
                 if kind == 'port':
                     ports.append(event['port'])
@@ -47,10 +55,10 @@ def render(db, *, local=False):
                     connection.set_text(f'{settings.port} · PC↔Pico 및 Pi AI 연결됨')
                     set_status('연결 확인 완료')
                     terminal = True
-                elif kind == 'progress' and img:
-                    count = min(len(img), max(0, int(event.get('sent', 0))))
-                    progress.set_value(count / len(img))
-                    set_status(f'이미지 전송 중 · {count / 1048576:.1f} / {len(img) / 1048576:.1f} MiB')
+                elif kind == 'progress':
+                    count = min(len(payload), max(0, int(event.get('sent', 0))))
+                    progress.set_value(count / max(1, len(payload)))
+                    set_status(f'요청 전송 중 · {count / 1000:.0f} / {len(payload) / 1000:.0f} KB')
                 elif kind == 'waiting':
                     progress.set_visibility(False)
                     set_status('답변 생성 중…')
@@ -70,7 +78,10 @@ def render(db, *, local=False):
                     set_status('중단했어요. 질문과 첨부는 그대로 남겼어요.')
                     terminal = True
                 elif kind == 'error' and not active.cancel_requested:
-                    raise ValueError(str(event.get('message', 'Pico 또는 Pi 응답 오류')))
+                    message = str(event.get('message', 'Pico 또는 Pi 응답 오류'))
+                    if operation == 'ai-ask-context':
+                        message += ' (맥락 전송: pico-link 0.5.1과 Pi·Pico 업데이트 필요)'
+                    raise ValueError(message)
             if operation == 'list':
                 # The address is never changed automatically.
                 port_field.set_options(sorted(set(ports + [settings.port])), value=settings.port)
@@ -153,15 +164,75 @@ def render(db, *, local=False):
             set_status('이미지를 열 수 없어요: ' + str(exc))
 
     async def upload(event):
+        revision = draft_revision
         try:
             file = event.file
             if file.size() > MAX_IMAGE:
                 raise ValueError('이미지 한 장은 최대 5 MiB까지 첨부할 수 있어요.')
-            attach(await file.read(), file.name)
+            data = await file.read()
+            if revision == draft_revision:
+                attach(data, file.name)
         except (OSError, ValueError) as exc:
             set_status(str(exc))
         finally:
             upload_input.reset()
+
+    def show_history():
+        transcript.clear()
+        with transcript:
+            if visible and len(visible) >= 20:
+                ui.button('더 오래된 메시지', on_click=load_older).props('flat')
+            for row in reversed(visible):
+                ui.label('나').classes('text-xs font-bold')
+                ui.label(row['question']).classes('whitespace-pre-wrap break-words w-full')
+                ui.label(f"AI · {row['model']}").classes('text-xs font-bold')
+                block = ui.html(render_answer(row['answer']), sanitize=True).classes('ai-md-answer w-full')
+                block.on('click', js_handler=COPY_CODE)
+                ui.button('답변 복사', icon='content_copy',
+                          on_click=lambda _, value=row['answer']: ui.clipboard.write(value)).props('flat dense')
+                ui.separator()
+
+    def load_older():
+        if not visible or active is not None:
+            return
+        older = history.page(thread, visible[-1]['id'])
+        if not older:
+            set_status('이 대화의 처음이에요.')
+            return
+        visible.extend(older)
+        show_history()
+
+    def describe_context(context=None):
+        data, count = history.context(thread) if context is None and include_history.value else (
+            context if context is not None else (b'', 0))
+        context_note.set_text(f'이전 맥락 {count}턴 · 텍스트만 · {len(data):,} / 1,000,000 바이트')
+
+    def switch_thread(value):
+        nonlocal thread, visible, answer_raw, draft_revision
+        if active is not None or value == thread:
+            return
+        draft_revision += 1
+        thread = value
+        visible = history.page(thread)
+        goal.set_value('')
+        clear()
+        answer_raw = ''
+        answer.set_content('')
+        submitted.set_visibility(False)
+        reply_copy.set_visibility(False)
+        thread_title.set_text(history.threads().get(thread, '새 대화'))
+        show_history()
+        describe_context()
+
+    def new_thread():
+        nonlocal thread
+        if active is not None:
+            return
+        # Also reset an unsent draft in an already empty chat.
+        thread = -1 if thread is None else thread
+        previous.set_value(None)
+        switch_thread(None)
+        set_status('새 대화예요. 이전 대화는 목록에 남아 있어요.')
 
     def clear():
         nonlocal img, filename
@@ -171,24 +242,47 @@ def render(db, *, local=False):
         apply_models()
 
     async def ask():
-        nonlocal answer_raw
+        nonlocal answer_raw, thread, visible, draft_revision
         if active:
             return
         try:
-            payload = request_bytes(goal.value, model.value or '', img)
-        except ValueError as exc:
+            question, picked = goal.value.strip(), model.value or ''
+            context, count = history.context(thread) if include_history.value else (b'', 0)
+            payload = request_bytes(question, picked, img, context)
+        except (ValueError, sqlite3.Error) as exc:
             set_status(str(exc))
             return
-        sent_question.set_text(goal.value.strip())
-        sent_model.set_text(model.value)
+        describe_context((context, count))
+        sent_question.set_text(question)
+        sent_model.set_text(picked)
         sent_file.set_text(f'첨부: {filename}' if img else '')
         submitted.set_visibility(True)
         answer_raw = ''
         answer.set_content('')
+        reply_copy.set_visibility(False)
         progress.set_value(0)
-        progress.set_visibility(bool(img))
-        await perform('ai-ask', payload)
+        progress.set_visibility(bool(img or context))
+        await perform('ai-ask-context' if context else 'ai-ask', payload)
         progress.set_visibility(False)
+        if not answer_raw:
+            return
+        try:
+            thread = history.append(thread, question, answer_raw, picked)
+        except sqlite3.Error:
+            reply_copy.set_visibility(True)
+            set_status('답변은 받았지만 SQLite에 저장하지 못했어요. 화면에서 복사할 수 있어요.')
+            return
+        titles = history.threads()
+        previous.set_options(titles, value=thread)
+        thread_title.set_text(titles[thread])
+        visible = history.page(thread)
+        show_history()
+        submitted.set_visibility(False)
+        answer.set_content('')
+        draft_revision += 1
+        goal.set_value('')
+        clear()
+        describe_context()
 
     async def cancel():
         if active:
@@ -197,7 +291,8 @@ def render(db, *, local=False):
             await active.cancel()
 
     def busy(value, can_cancel=False):
-        for el in (goal, model, upload_input, remove, settings_button, check_button, refresh_button, ports_button, save_button):
+        for el in (goal, model, upload_input, remove, settings_button, check_button, refresh_button, ports_button, save_button,
+                   previous, fresh, include_history):
             el.set_enabled(not value)
         send_button.set_enabled(not value and bool(model.value) and bool(goal.value.strip()))
         cancel_button.set_visibility(value and can_cancel)
@@ -206,20 +301,30 @@ def render(db, *, local=False):
     with ui.card().classes('w-full gap-4 p-4'):
         with ui.row().classes('w-full items-center justify-between'):
             ui.label('AI Chat').classes('text-2xl font-bold')
+            fresh = ui.button('새 대화', icon='add', on_click=new_thread).props('outline')
+            previous = ui.select(history.threads(), label='이전 대화', with_input=True,
+                                 on_change=lambda event: switch_thread(event.value)).classes('min-w-48')
             settings_button = ui.button('연결 설정', icon='settings', on_click=lambda: dialog.open()).props('outline')
         with ui.row().classes('w-full items-center gap-4'):
             connection = ui.label(f'{settings.port} · 연결 확인 필요')
             check_button = ui.button('연결 확인', on_click=check).props('flat')
             model = ui.select({}, label='모델 선택', with_input=True, on_change=choose_model).classes('min-w-64 flex-1')
         ui.label('외부 전송: OpenRouter / 선택한 모델').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
+        thread_title = ui.label('새 대화').classes('font-bold')
+        transcript = ui.column().classes('w-full gap-2')
         with ui.column().classes('w-full p-3 rounded bg-blue-50 text-blue-900 gap-1') as submitted:
             sent_question = ui.label('').classes('whitespace-pre-wrap break-words w-full font-medium')
             sent_file = ui.label('').classes('text-sm')
             sent_model = ui.label('').classes('text-xs')
         submitted.set_visibility(False)
-        answer = ui.html('', sanitize=True).classes('ai-md-answer w-full min-h-24')
+        answer = ui.html('', sanitize=True).classes('ai-md-answer w-full')
         answer.on('click', js_handler=COPY_CODE)
-        ui.button('답변 전체 복사', icon='content_copy', on_click=lambda: ui.clipboard.write(answer_raw)).props('flat')
+        reply_copy = ui.button('답변 전체 복사', icon='content_copy',
+                               on_click=lambda: ui.clipboard.write(answer_raw)).props('flat')
+        reply_copy.set_visibility(False)
+        with ui.row().classes('w-full items-center gap-2'):
+            include_history = ui.switch('이전 맥락 포함', value=True, on_change=lambda _: describe_context())
+            context_note = ui.label('').classes('text-sm')
         goal = ui.textarea(placeholder='질문을 입력하세요', on_change=lambda _: send_button.set_enabled(
             active is None and bool(model.value) and bool(goal.value.strip()))).props('outlined maxlength=4000').classes('w-full')
         upload_input = ui.upload(label='이미지 첨부 · Ctrl+V · 1장, 최대 5 MiB', on_upload=upload,
@@ -269,4 +374,5 @@ def render(db, *, local=False):
             save_button = ui.button('설정 저장', on_click=save)
     show_updated()
     apply_models()
+    describe_context()
     busy(False)
