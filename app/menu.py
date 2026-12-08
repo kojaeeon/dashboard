@@ -25,6 +25,7 @@ def build_menu(*, app_theme, mermaid_theme, mermaid_themes,
         code_gen_tab = ui.tab('code_gen', icon='code')
         query_tab = ui.tab('쿼리조회', icon='storage')
         mind_map_tab = ui.tab('마인드맵', icon='account_tree')
-    return tabs, md_tab, work_tab, test_tab, backup_tab, schedule_tab, code_gen_tab, mind_map_tab, query_tab, pyscript_tab
+        ai_tab = ui.tab('AI Chat', icon='chat')
+    return tabs, md_tab, work_tab, test_tab, backup_tab, schedule_tab, code_gen_tab, mind_map_tab, query_tab, pyscript_tab, ai_tab
 
 

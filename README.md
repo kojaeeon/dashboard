@@ -32,6 +32,16 @@ python -m app.main
 - **ADO WIQL**: Work의 접기/펼치기 영역에서 Flat WIQL을 실행하고 공통 AG Grid에 결과를 표시합니다(최대 200건).
 - 화면 테마(light/dark)와 Mermaid 테마(default/dark/forest/neutral/base)는 별도로 선택하고 SQLite에 저장합니다. MD 수정 후 '미리보기 갱신'을 누르세요.
 
+## AI Chat (COM)
+
+Pico가 USB로 연결된 Windows PC에서 대시보드를 기본 로컬 주소로 실행합니다.
+**AI Chat → 연결 설정**에서 포트와 pico-link.exe 0.5.x 경로를 저장하고 연결을 확인하세요.
+기본 EXE 위치는 프로젝트의 tools/pico-link/pico-link.exe입니다. **모델 목록 새로고침**은 Pi를 통해 OpenRouter에 조회하며, 성공한 결과와 갱신 시각만 SQLite에 저장합니다.
+
+질문은 최대 4,000자, 첨부는 Ctrl+V 또는 파일 선택으로 PNG/JPG/WebP 한 장(최대 5 MiB)입니다.
+**보내기**를 눌러야 외부 전송됩니다. **중단** 후 입력은 남고 자동 재전송하지 않습니다. 이미 OpenRouter에 도착한 요청은 회수할 수 없습니다. 이전 질문이나 답변은 다음 요청에 자동 첨부되지 않습니다.
+Pi에서 승인된 Wi-Fi 환경, AI 기능을 활성화한 pico-outbox와 새 Pico 펌웨어가 필요합니다. API 키는 Pi에만 둡니다. 파일 전송이 COM 포트를 사용 중이면 AI 요청을 동시에 실행할 수 없습니다.
+
 ## PyScript · 영향도분석 ODS
 
 `app/pyscript/impact_analysis_ods.py`의 `SOURCE_MD`를 사용할 MD의 절대경로로 지정합니다.

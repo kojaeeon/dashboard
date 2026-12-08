@@ -1,0 +1,265 @@
+"""AI Chat: manual, local-console access to the Pi's existing AI service."""
+import base64
+from datetime import datetime
+import json
+from io import BytesIO
+from PIL import Image
+from nicegui import ui
+
+from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, load_catalog,
+                                request_bytes, save_catalog)
+
+
+def render(db, *, local=False):
+    if not local:
+        ui.label('AI Chat은 Pico가 연결된 Windows PC의 로컬 대시보드에서만 사용할 수 있어요.')
+        return
+
+    settings = Settings.load(db)
+    models, updated = load_catalog(db)
+    img = b''
+    filename = ''
+    active = None
+
+    async def perform(operation, payload=b'', *, draft=None):
+        nonlocal active, models, updated
+        if active is not None:
+            return
+        try:
+            command = (draft or settings).command(operation)
+            active = Link()
+            busy(True, operation == 'ai-ask')
+            if operation != 'list':
+                set_status('연결 확인 중…' if operation == 'ai-check' else
+                           '모델 목록 조회 중…' if operation == 'ai-models' else '전송 준비 중…')
+            terminal = False
+            ports = []
+            async for event in active.events(command, payload, cancelable=operation == 'ai-ask'):
+                kind = event.get('type')
+                if kind == 'port':
+                    ports.append(event['port'])
+                elif kind == 'link':
+                    connection.set_text('PC↔Pico 연결됨 · Pi 확인 중')
+                elif kind == 'ready':
+                    connection.set_text(f'{settings.port} · PC↔Pico 및 Pi AI 연결됨')
+                    set_status('연결 확인 완료')
+                    terminal = True
+                elif kind == 'progress' and img:
+                    count = min(len(img), max(0, int(event.get('sent', 0))))
+                    progress.set_value(count / len(img))
+                    set_status(f'이미지 전송 중 · {count / 1048576:.1f} / {len(img) / 1048576:.1f} MiB')
+                elif kind == 'waiting':
+                    progress.set_visibility(False)
+                    set_status('답변 생성 중…')
+                elif kind == 'models':
+                    models, updated = save_catalog(db, event)
+                    apply_models()
+                    show_updated()
+                    set_status('모델 목록을 저장했어요.')
+                    terminal = True
+                elif kind == 'reply':
+                    if not active.cancel_requested:
+                        answer.set_text(str(event['text']))
+                        set_status('답변 완료')
+                    terminal = True
+                elif kind == 'cancelled':
+                    set_status('중단했어요. 질문과 첨부는 그대로 남겼어요.')
+                    terminal = True
+                elif kind == 'error' and not active.cancel_requested:
+                    raise ValueError(str(event.get('message', 'Pico 또는 Pi 응답 오류')))
+            if operation == 'list':
+                # The address is never changed automatically.
+                port_field.set_options(sorted(set(ports + [settings.port])), value=settings.port)
+                set_status(f'COM 포트 {len(ports)}개를 찾았어요.' if ports else 'COM 포트를 찾지 못했어요.')
+            elif active.cancel_requested:
+                set_status('중단했어요. 질문과 첨부는 그대로 남겼어요.')
+            elif not terminal:
+                raise ValueError('응답이 끝나지 않았습니다. pico-link와 Pi 버전을 확인하세요.')
+        except (OSError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+            if operation == 'ai-check':
+                connection.set_text('연결 확인 실패')
+            set_status('실패: ' + (str(exc) or '응답 시간 초과'))
+        finally:
+            active = None
+            busy(False)
+
+    def set_status(value):
+        status.set_text(value)
+        dialog_status.set_text(value)
+
+    def show_updated():
+        try:
+            stamp = datetime.fromisoformat(updated).astimezone().strftime('%Y-%m-%d %H:%M:%S')
+        except ValueError:
+            stamp = '없음'
+        refreshed.set_text('마지막 갱신: '+stamp)
+
+    def apply_models():
+        options = {m['id']: f"{m['name']} · {m['id']}" for m in models if not img or m['image']}
+        model.set_options(options, value=settings.model if settings.model in options else None)
+        send_button.set_enabled(active is None and bool(model.value) and bool(goal.value.strip()))
+
+    def choose_model(event):
+        if event.value:
+            settings.model = event.value
+            settings.save(db)
+        send_button.set_enabled(active is None and bool(model.value) and bool(goal.value.strip()))
+
+    def save():
+        port = str(port_field.value or '').upper().strip()
+        if not PORT.fullmatch(port):
+            set_status('COM4 형식으로 포트를 지정하세요.')
+            return
+        settings.port, settings.executable = port, path_field.value.strip()
+        settings.save(db)
+        connection.set_text(f'{port} · 연결 확인 필요')
+        dialog.close()
+
+    async def load_ports():
+        await perform('list', draft=Settings(settings.port, path_field.value.strip()))
+
+    async def refresh():
+        await perform('ai-models')
+
+    async def check():
+        await perform('ai-check')
+
+    def attach(data, name):
+        nonlocal img, filename
+        if active is not None:
+            return
+        try:
+            if img:
+                raise ValueError('이미지는 한 장만 첨부할 수 있어요. 기존 첨부를 먼저 제거하세요.')
+            image_type(data)
+            # Keep oversized pixel dimensions off the browser and avoid a
+            # multi-megabyte websocket preview payload.
+            with Image.open(BytesIO(data)) as source:
+                if source.width * source.height > 16_000_000:
+                    raise ValueError('이미지 해상도는 최대 1,600만 픽셀까지 지원해요.')
+                source.thumbnail((320, 200))
+                thumb = BytesIO()
+                source.convert('RGB').save(thumb, format='JPEG', quality=80)
+            img, filename = data, (name or '붙여넣은 이미지')[:180]
+            preview.set_source('data:image/jpeg;base64,' + base64.b64encode(thumb.getvalue()).decode())
+            file_label.set_text(filename)
+            attachment.set_visibility(True)
+            apply_models()
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            set_status('이미지를 열 수 없어요: ' + str(exc))
+
+    async def upload(event):
+        try:
+            file = event.file
+            if file.size() > MAX_IMAGE:
+                raise ValueError('이미지 한 장은 최대 5 MiB까지 첨부할 수 있어요.')
+            attach(await file.read(), file.name)
+        except (OSError, ValueError) as exc:
+            set_status(str(exc))
+        finally:
+            upload_input.reset()
+
+    def clear():
+        nonlocal img, filename
+        img, filename = b'', ''
+        attachment.set_visibility(False)
+        preview.set_source('')
+        apply_models()
+
+    async def ask():
+        if active:
+            return
+        try:
+            payload = request_bytes(goal.value, model.value or '', img)
+        except ValueError as exc:
+            set_status(str(exc))
+            return
+        sent_question.set_text(goal.value.strip())
+        sent_model.set_text(model.value)
+        sent_file.set_text(f'첨부: {filename}' if img else '')
+        submitted.set_visibility(True)
+        answer.set_text('')
+        progress.set_value(0)
+        progress.set_visibility(bool(img))
+        await perform('ai-ask', payload)
+        progress.set_visibility(False)
+
+    async def cancel():
+        if active:
+            set_status('중단 요청 중…')
+            cancel_button.disable()
+            await active.cancel()
+
+    def busy(value, can_cancel=False):
+        for el in (goal, model, upload_input, remove, settings_button, check_button, refresh_button, ports_button, save_button):
+            el.set_enabled(not value)
+        send_button.set_enabled(not value and bool(model.value) and bool(goal.value.strip()))
+        cancel_button.set_visibility(value and can_cancel)
+        cancel_button.set_enabled(value and can_cancel)
+
+    with ui.card().classes('w-full gap-4 p-4'):
+        with ui.row().classes('w-full items-center justify-between'):
+            ui.label('AI Chat').classes('text-2xl font-bold')
+            settings_button = ui.button('연결 설정', icon='settings', on_click=lambda: dialog.open()).props('outline')
+        with ui.row().classes('w-full items-center gap-4'):
+            connection = ui.label(f'{settings.port} · 연결 확인 필요')
+            check_button = ui.button('연결 확인', on_click=check).props('flat')
+            model = ui.select({}, label='모델 선택', with_input=True, on_change=choose_model).classes('min-w-64 flex-1')
+        ui.label('외부 전송: OpenRouter / 선택한 모델').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
+        with ui.column().classes('w-full p-3 rounded bg-blue-50 text-blue-900 gap-1') as submitted:
+            sent_question = ui.label('').classes('whitespace-pre-wrap break-words w-full font-medium')
+            sent_file = ui.label('').classes('text-sm')
+            sent_model = ui.label('').classes('text-xs')
+        submitted.set_visibility(False)
+        answer = ui.label('').classes('whitespace-pre-wrap break-words w-full min-h-24')
+        ui.button('답변 복사', icon='content_copy', on_click=lambda: ui.clipboard.write(answer.text)).props('flat')
+        goal = ui.textarea(placeholder='질문을 입력하세요', on_change=lambda _: send_button.set_enabled(
+            active is None and bool(model.value) and bool(goal.value.strip()))).props('outlined maxlength=4000').classes('w-full')
+        upload_input = ui.upload(label='이미지 첨부 · Ctrl+V · 1장, 최대 5 MiB', on_upload=upload,
+                                 on_rejected=lambda: set_status('PNG, JPG, WebP 한 장(최대 5 MiB)을 선택하세요.'),
+                                 auto_upload=True, max_file_size=MAX_IMAGE).props('accept="image/png,image/jpeg,image/webp"').classes('w-full')
+        # Clipboard images use the same local multipart endpoint as the
+        # picker, not the smaller Socket.IO event channel.
+        upload_url = json.dumps(upload_input.props['url'])
+        goal.on('paste', lambda: set_status('이미지 한 장(최대 5 MiB)만 붙여넣을 수 있어요.'), js_handler="""async event => {
+          const items = [...(event.clipboardData?.items || [])];
+          const images = items.filter(a => a.kind === 'file' && a.type.startsWith('image/'));
+          if (!images.length) return;
+          event.preventDefault();
+          const image = images[0].getAsFile();
+          if (images.length !== 1 || !image || image.size > 5*1024*1024 || !image.size) { emit(); return; }
+          const body = new FormData();
+          body.append('file', image, '붙여넣은 이미지');
+          try {
+            const response = await fetch(UPLOAD_URL, {method:'POST', body, credentials:'same-origin'});
+            if (!response.ok) emit();
+          } catch { emit(); }
+        }""".replace('UPLOAD_URL', upload_url))
+        with ui.row().classes('items-center') as attachment:
+            preview = ui.image('').classes('w-28')
+            file_label = ui.label('')
+            remove = ui.button('제거', on_click=clear).props('flat')
+        attachment.set_visibility(False)
+        with ui.row().classes('items-center w-full'):
+            status = ui.label('연결을 확인한 뒤 질문을 보내세요.').classes('flex-1')
+            cancel_button = ui.button('중단', color='negative', on_click=cancel)
+            send_button = ui.button('보내기', icon='send', on_click=ask)
+        progress = ui.linear_progress(value=0, show_value=False).classes('w-full')
+        progress.set_visibility(False)
+    with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl gap-3'):
+        ui.label('AI Chat 연결 설정').classes('text-lg font-bold')
+        path_field = ui.input('pico-link.exe 전체 경로', value=settings.executable,
+                              placeholder=r'기본: tools\pico-link\pico-link.exe').classes('w-full')
+        with ui.row().classes('items-center'):
+            port_field = ui.select([settings.port], value=settings.port, label='COM 포트', with_input=True,
+                                   new_value_mode='add-unique').classes('min-w-36')
+            ports_button = ui.button('포트 검색', on_click=load_ports).props('flat')
+        ui.label('모델 목록은 저장된 연결로 조회해요. 연결을 변경했다면 먼저 저장하세요.').classes('text-xs text-gray-500')
+        refreshed = ui.label('')
+        dialog_status = ui.label('')
+        with ui.row().classes('items-center'):
+            refresh_button = ui.button('모델 목록 새로고침', on_click=refresh).props('outline')
+            save_button = ui.button('설정 저장', on_click=save)
+    show_updated()
+    apply_models()
+    busy(False)
