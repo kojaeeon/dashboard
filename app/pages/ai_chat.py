@@ -8,6 +8,7 @@ from nicegui import ui
 
 from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, load_catalog,
                                 request_bytes, save_catalog)
+from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, render_answer
 
 
 def render(db, *, local=False):
@@ -20,9 +21,11 @@ def render(db, *, local=False):
     img = b''
     filename = ''
     active = None
+    answer_raw = ''
+    ui.add_css(ANSWER_CSS)
 
     async def perform(operation, payload=b'', *, draft=None):
-        nonlocal active, models, updated
+        nonlocal active, models, updated, answer_raw
         if active is not None:
             return
         try:
@@ -59,7 +62,8 @@ def render(db, *, local=False):
                     terminal = True
                 elif kind == 'reply':
                     if not active.cancel_requested:
-                        answer.set_text(str(event['text']))
+                        answer_raw = str(event['text'])
+                        answer.set_content(render_answer(answer_raw))
                         set_status('답변 완료')
                     terminal = True
                 elif kind == 'cancelled':
@@ -167,6 +171,7 @@ def render(db, *, local=False):
         apply_models()
 
     async def ask():
+        nonlocal answer_raw
         if active:
             return
         try:
@@ -178,7 +183,8 @@ def render(db, *, local=False):
         sent_model.set_text(model.value)
         sent_file.set_text(f'첨부: {filename}' if img else '')
         submitted.set_visibility(True)
-        answer.set_text('')
+        answer_raw = ''
+        answer.set_content('')
         progress.set_value(0)
         progress.set_visibility(bool(img))
         await perform('ai-ask', payload)
@@ -211,8 +217,9 @@ def render(db, *, local=False):
             sent_file = ui.label('').classes('text-sm')
             sent_model = ui.label('').classes('text-xs')
         submitted.set_visibility(False)
-        answer = ui.label('').classes('whitespace-pre-wrap break-words w-full min-h-24')
-        ui.button('답변 복사', icon='content_copy', on_click=lambda: ui.clipboard.write(answer.text)).props('flat')
+        answer = ui.html('', sanitize=True).classes('ai-md-answer w-full min-h-24')
+        answer.on('click', js_handler=COPY_CODE)
+        ui.button('답변 전체 복사', icon='content_copy', on_click=lambda: ui.clipboard.write(answer_raw)).props('flat')
         goal = ui.textarea(placeholder='질문을 입력하세요', on_change=lambda _: send_button.set_enabled(
             active is None and bool(model.value) and bool(goal.value.strip()))).props('outlined maxlength=4000').classes('w-full')
         upload_input = ui.upload(label='이미지 첨부 · Ctrl+V · 1장, 최대 5 MiB', on_upload=upload,
