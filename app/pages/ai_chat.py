@@ -30,7 +30,13 @@ def render(db, *, local=False):
     visible = []
     draft_revision = 0
     picked_model = None
-    ui.add_css(ANSWER_CSS)
+    ui.add_css(ANSWER_CSS + """
+        .ai-question-input { border: 1px solid #8b95a799; border-radius: .35rem;
+            background: transparent; color: inherit; font: inherit; padding: .75rem;
+            min-height: 7rem; resize: vertical; }
+        .ai-question-input:focus { outline: 2px solid var(--q-primary, #1976d2); }
+        .ai-question-input:read-only { opacity: .7; }
+    """)
 
     async def perform(operation, payload=b'', *, draft=None):
         nonlocal active, models, updated, answer_raw
@@ -119,7 +125,7 @@ def render(db, *, local=False):
         match = next((item for item in available_models() if item[0] == settings.model), None)
         picked_model = match[0] if match else None
         model_name.set_text(match[1] if match else ('이미지 지원 모델을 선택하세요' if img else '모델 미선택'))
-        send_button.set_enabled(active is None and bool(picked_model) and bool(goal.value.strip()))
+        send_button.set_enabled(active is None and bool(picked_model))
 
     def choose_model(value):
         if active is None and any(key == value for key, _, _ in available_models()):
@@ -225,7 +231,7 @@ def render(db, *, local=False):
         draft_revision += 1
         thread = value
         visible = history.page(thread)
-        goal.set_value('')
+        reset_draft()
         clear()
         answer_raw = ''
         answer.set_content('')
@@ -252,12 +258,21 @@ def render(db, *, local=False):
         preview.set_source('')
         apply_models()
 
-    async def ask():
+    def reset_draft():
+        ui.run_javascript(
+            f'{{ const box = document.getElementById("c{goal.id}"); '
+            'if (box) { box.value = ""; delete box.dataset.composing; } }'
+        )
+
+    async def ask(event):
         nonlocal answer_raw, thread, visible, draft_revision
         if active:
             return
         try:
-            question, picked = goal.value.strip(), picked_model or ''
+            if not isinstance(event.args, str) or not event.args.strip():
+                set_status('질문을 입력하세요.')
+                return
+            question, picked = event.args.strip(), picked_model or ''
             context, count = history.context(thread) if include_history.value else (b'', 0)
             payload = request_bytes(question, picked, img, context)
         except (ValueError, sqlite3.Error) as exc:
@@ -290,7 +305,7 @@ def render(db, *, local=False):
         submitted.set_visibility(False)
         answer.set_content('')
         draft_revision += 1
-        goal.set_value('')
+        reset_draft()
         clear()
         describe_context()
 
@@ -301,10 +316,11 @@ def render(db, *, local=False):
             await active.cancel()
 
     def busy(value, can_cancel=False):
-        for el in (goal, model_button, upload_input, remove, settings_button, check_button, refresh_button,
+        goal.props('readonly' if value else None, remove=None if value else 'readonly')
+        for el in (model_button, upload_input, remove, settings_button, check_button, refresh_button,
                    ports_button, save_button, previous, archive_button, fresh, include_history):
             el.set_enabled(not value)
-        send_button.set_enabled(not value and bool(picked_model) and bool(goal.value.strip()))
+        send_button.set_enabled(not value and bool(picked_model))
         cancel_button.set_visibility(value and can_cancel)
         cancel_button.set_enabled(value and can_cancel)
 
@@ -340,8 +356,12 @@ def render(db, *, local=False):
         with ui.row().classes('w-full items-center gap-2'):
             include_history = ui.switch('이전 맥락 포함', value=True, on_change=lambda _: describe_context())
             context_note = ui.label('').classes('text-sm')
-        goal = ui.textarea(placeholder='질문을 입력하세요', on_change=lambda _: send_button.set_enabled(
-            active is None and bool(picked_model) and bool(goal.value.strip()))).props('outlined maxlength=4000').classes('w-full')
+        # Let the browser own the draft; never mirror an in-progress IME value.
+        goal = ui.element('textarea').props(
+            'rows=4 maxlength=4000 aria-label="질문 입력" placeholder="질문을 입력하세요"'
+        ).classes('ai-question-input w-full')
+        goal.on('compositionstart', js_handler="e => { e.currentTarget.dataset.composing = 'true'; }")
+        goal.on('compositionend', js_handler="e => { delete e.currentTarget.dataset.composing; }")
         upload_input = ui.upload(label='이미지 첨부 · Ctrl+V · 1장, 최대 5 MiB', on_upload=upload,
                                  on_rejected=lambda: set_status('PNG, JPG, WebP 한 장(최대 5 MiB)을 선택하세요.'),
                                  auto_upload=True, max_file_size=MAX_IMAGE).props('accept="image/png,image/jpeg,image/webp"').classes('w-full')
@@ -370,7 +390,11 @@ def render(db, *, local=False):
         with ui.row().classes('items-center w-full'):
             status = ui.label('연결을 확인한 뒤 질문을 보내세요.').classes('flex-1')
             cancel_button = ui.button('중단', color='negative', on_click=cancel)
-            send_button = ui.button('보내기', icon='send', on_click=ask)
+            send_button = ui.button('보내기', icon='send')
+            send_button.on('click', ask, js_handler="""() => {
+                const box = document.getElementById(GOAL_ID);
+                if (box && !box.readOnly && !box.dataset.composing) emit(box.value);
+            }""".replace('GOAL_ID', json.dumps(f'c{goal.id}')))
         progress = ui.linear_progress(value=0, show_value=False).classes('w-full')
         progress.set_visibility(False)
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl gap-3'):
