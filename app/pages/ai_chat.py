@@ -9,7 +9,8 @@ from nicegui import ui
 
 from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, load_catalog,
                                 request_bytes, save_catalog)
-from app.ai_chat.history import History
+from app.ai_chat.archive import archive_dialog
+from app.ai_chat.history import History, PAGE
 from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, render_answer
 from app.ai_chat.picker import search_dialog
 
@@ -28,6 +29,7 @@ def render(db, *, local=False):
     history = History(db)
     thread = None
     visible = []
+    search_target = (None, None)
     draft_revision = 0
     picked_model = None
     ui.add_css(ANSWER_CSS + """
@@ -194,53 +196,75 @@ def render(db, *, local=False):
         finally:
             upload_input.reset()
 
-    def show_history():
+    def show_history(*, jump=False):
         transcript.clear()
+        target_element = None
         with transcript:
-            if visible and len(visible) >= 20:
+            if visible and history.page(thread, visible[-1]['id'], 1):
                 ui.button('더 오래된 메시지', on_click=load_older).props('flat')
             for row in reversed(visible):
                 ui.label('나').classes('text-xs font-bold')
-                ui.label(row['question']).classes('whitespace-pre-wrap break-words w-full')
+                question = ui.label(row['question']).classes('whitespace-pre-wrap break-words w-full')
                 ui.label(f"AI · {row['model']}").classes('text-xs font-bold')
                 block = ui.html(render_answer(row['answer']), sanitize=True).classes('ai-md-answer w-full')
                 block.on('click', js_handler=COPY_CODE)
+                if row['id'] == search_target[0]:
+                    target_element = question if search_target[1] == 'question' else block
+                    target_element.classes('outline outline-2 outline-blue-500 rounded p-2 scroll-mt-24')
+                    target_element.props('data-ai-search-target')
                 ui.button('답변 복사', icon='content_copy',
                           on_click=lambda _, value=row['answer']: ui.clipboard.write(value)).props('flat dense')
                 ui.separator()
+            if visible and history.newer(thread, visible[0]['id'], 1):
+                ui.button('더 최근 메시지', on_click=load_newer).props('flat')
+        if jump and target_element is not None:
+            ui.run_javascript(
+                f"""{{ let tries = 0;
+                const jump = () => {{
+                    const el = document.getElementById("c{target_element.id}");
+                    if (el) el.scrollIntoView({{block: "center"}});
+                    else if (++tries < 30) requestAnimationFrame(jump);
+                }};
+                requestAnimationFrame(jump); }}"""
+            )
 
     def load_older():
-        if not visible or active is not None:
-            return
-        older = history.page(thread, visible[-1]['id'])
-        if not older:
-            set_status('이 대화의 처음이에요.')
-            return
-        visible.extend(older)
-        show_history()
+        if visible and active is None:
+            visible.extend(history.page(thread, visible[-1]['id']))
+            show_history()
+
+    def load_newer():
+        if visible and active is None:
+            visible[:0] = history.newer(thread, visible[0]['id'])
+            show_history()
 
     def describe_context(context=None):
         data, count = history.context(thread) if context is None and include_history.value else (
             context if context is not None else (b'', 0))
         context_note.set_text(f'이전 맥락 {count}턴 · 텍스트만 · {len(data):,} / 1,000,000 바이트')
 
-    def switch_thread(value):
-        nonlocal thread, visible, answer_raw, draft_revision
-        if active is not None or value == thread:
+    def switch_thread(value, target_id=None, kind=None):
+        nonlocal thread, visible, answer_raw, draft_revision, search_target
+        if active is not None or (value == thread and not target_id):
             return
-        draft_revision += 1
-        thread = value
-        visible = history.page(thread)
-        reset_draft()
-        clear()
-        answer_raw = ''
-        answer.set_content('')
-        submitted.set_visibility(False)
-        reply_copy.set_visibility(False)
-        thread_title.set_text(history.title(thread) or '새 대화')
-        refresh_recent()
-        show_history()
-        describe_context()
+        if value != thread:
+            draft_revision += 1
+            thread = value
+            reset_draft()
+            clear()
+            answer_raw = ''
+            answer.set_content('')
+            submitted.set_visibility(False)
+            reply_copy.set_visibility(False)
+            thread_title.set_text(history.title(thread) or '새 대화')
+            refresh_recent()
+            describe_context()
+        search_target = (target_id, kind)
+        if target_id:
+            visible = history.newer(thread, target_id, PAGE // 2) + history.page(thread, target_id + 1)
+        else:
+            visible = history.page(thread)
+        show_history(jump=bool(target_id))
 
     def new_thread():
         nonlocal thread
@@ -413,9 +437,7 @@ def render(db, *, local=False):
             save_button = ui.button('설정 저장', on_click=save)
     open_models = search_dialog('모델 선택', '모델명 또는 ID 검색', available_models,
                                 lambda: picked_model, choose_model, '연결 설정에서 모델 목록을 새로고침하세요.')
-    open_archive = search_dialog('이전 대화 검색', '대화 제목 검색',
-                                 lambda: [(key, title, '') for key, title in history.threads().items()],
-                                 lambda: thread, switch_thread, '아직 저장된 대화가 없어요.')
+    open_archive = archive_dialog(db, switch_thread)
     show_updated()
     apply_models()
     describe_context()

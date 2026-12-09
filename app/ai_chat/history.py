@@ -64,15 +64,24 @@ class History:
                         (thread, question, answer, model))
         return thread
 
-    def page(self, thread, before=None):
+    def page(self, thread, before=None, limit=PAGE):
         if thread is None:
             return []
         with self.db.connect() as con:
-            args = (thread, PAGE) if before is None else (thread, before, PAGE)
+            args = (thread, limit) if before is None else (thread, before, limit)
             condition = '' if before is None else ' AND id<?'
             return list(con.execute(
                 'SELECT id,question,answer,model FROM ai_chat_turns WHERE thread_id=?'
                 + condition + ' ORDER BY id DESC LIMIT ?', args))
+
+    def newer(self, thread, after, limit=PAGE):
+        with self.db.connect() as con:
+            rows = con.execute(
+                'SELECT id,question,answer,model FROM ai_chat_turns '
+                'WHERE thread_id=? AND id>? ORDER BY id ASC LIMIT ?',
+                (thread, after, limit),
+            ).fetchall()
+        return rows[::-1]
 
     def context(self, thread, budget=MAX_CONTEXT):
         if thread is None:
