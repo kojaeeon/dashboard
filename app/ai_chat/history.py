@@ -36,10 +36,22 @@ class History:
                     ON ai_chat_turns(thread_id, id);
             """)
 
-    def threads(self):
+    def threads(self, limit=None):
+        # A newly appended turn always sorts to the top, even when two
+        # conversations were continued within the same wall-clock second.
+        sql = '''SELECT t.id, t.title FROM ai_chat_threads t
+            ORDER BY (SELECT id FROM ai_chat_turns WHERE thread_id=t.id
+                      ORDER BY id DESC LIMIT 1) DESC, t.id DESC'''
         with self.db.connect() as con:
-            return {row['id']: row['title'] for row in con.execute(
-                'SELECT id,title FROM ai_chat_threads ORDER BY updated_at DESC,id DESC')}
+            rows = con.execute(sql) if limit is None else con.execute(sql + ' LIMIT ?', (limit,))
+            return {row['id']: row['title'] for row in rows}
+
+    def title(self, thread):
+        if thread is None:
+            return None
+        with self.db.connect() as con:
+            row = con.execute('SELECT title FROM ai_chat_threads WHERE id=?', (thread,)).fetchone()
+            return row['title'] if row else None
 
     def append(self, thread, question, answer, model):
         with self.db.connect() as con:

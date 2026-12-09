@@ -11,6 +11,7 @@ from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, loa
                                 request_bytes, save_catalog)
 from app.ai_chat.history import History
 from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, render_answer
+from app.ai_chat.picker import search_dialog
 
 
 def render(db, *, local=False):
@@ -28,6 +29,7 @@ def render(db, *, local=False):
     thread = None
     visible = []
     draft_revision = 0
+    picked_model = None
     ui.add_css(ANSWER_CSS)
 
     async def perform(operation, payload=b'', *, draft=None):
@@ -109,16 +111,25 @@ def render(db, *, local=False):
             stamp = '없음'
         refreshed.set_text('마지막 갱신: '+stamp)
 
-    def apply_models():
-        options = {m['id']: f"{m['name']} · {m['id']}" for m in models if not img or m['image']}
-        model.set_options(options, value=settings.model if settings.model in options else None)
-        send_button.set_enabled(active is None and bool(model.value) and bool(goal.value.strip()))
+    def available_models():
+        return [(m['id'], m['name'], m['id']) for m in models if not img or m['image']]
 
-    def choose_model(event):
-        if event.value:
-            settings.model = event.value
+    def apply_models():
+        nonlocal picked_model
+        match = next((item for item in available_models() if item[0] == settings.model), None)
+        picked_model = match[0] if match else None
+        model_name.set_text(match[1] if match else ('이미지 지원 모델을 선택하세요' if img else '모델 미선택'))
+        send_button.set_enabled(active is None and bool(picked_model) and bool(goal.value.strip()))
+
+    def choose_model(value):
+        if active is None and any(key == value for key, _, _ in available_models()):
+            settings.model = value
             settings.save(db)
-        send_button.set_enabled(active is None and bool(model.value) and bool(goal.value.strip()))
+            apply_models()
+
+    def refresh_recent():
+        recent = history.threads(limit=10)
+        previous.set_options(recent, value=thread if thread in recent else None)
 
     def save():
         port = str(port_field.value or '').upper().strip()
@@ -220,7 +231,8 @@ def render(db, *, local=False):
         answer.set_content('')
         submitted.set_visibility(False)
         reply_copy.set_visibility(False)
-        thread_title.set_text(history.threads().get(thread, '새 대화'))
+        thread_title.set_text(history.title(thread) or '새 대화')
+        refresh_recent()
         show_history()
         describe_context()
 
@@ -230,7 +242,6 @@ def render(db, *, local=False):
             return
         # Also reset an unsent draft in an already empty chat.
         thread = -1 if thread is None else thread
-        previous.set_value(None)
         switch_thread(None)
         set_status('새 대화예요. 이전 대화는 목록에 남아 있어요.')
 
@@ -246,7 +257,7 @@ def render(db, *, local=False):
         if active:
             return
         try:
-            question, picked = goal.value.strip(), model.value or ''
+            question, picked = goal.value.strip(), picked_model or ''
             context, count = history.context(thread) if include_history.value else (b'', 0)
             payload = request_bytes(question, picked, img, context)
         except (ValueError, sqlite3.Error) as exc:
@@ -272,9 +283,8 @@ def render(db, *, local=False):
             reply_copy.set_visibility(True)
             set_status('답변은 받았지만 SQLite에 저장하지 못했어요. 화면에서 복사할 수 있어요.')
             return
-        titles = history.threads()
-        previous.set_options(titles, value=thread)
-        thread_title.set_text(titles[thread])
+        refresh_recent()
+        thread_title.set_text(history.title(thread))
         visible = history.page(thread)
         show_history()
         submitted.set_visibility(False)
@@ -291,10 +301,10 @@ def render(db, *, local=False):
             await active.cancel()
 
     def busy(value, can_cancel=False):
-        for el in (goal, model, upload_input, remove, settings_button, check_button, refresh_button, ports_button, save_button,
-                   previous, fresh, include_history):
+        for el in (goal, model_button, upload_input, remove, settings_button, check_button, refresh_button,
+                   ports_button, save_button, previous, archive_button, fresh, include_history):
             el.set_enabled(not value)
-        send_button.set_enabled(not value and bool(model.value) and bool(goal.value.strip()))
+        send_button.set_enabled(not value and bool(picked_model) and bool(goal.value.strip()))
         cancel_button.set_visibility(value and can_cancel)
         cancel_button.set_enabled(value and can_cancel)
 
@@ -302,13 +312,18 @@ def render(db, *, local=False):
         with ui.row().classes('w-full items-center justify-between'):
             ui.label('AI Chat').classes('text-2xl font-bold')
             fresh = ui.button('새 대화', icon='add', on_click=new_thread).props('outline')
-            previous = ui.select(history.threads(), label='이전 대화', with_input=True,
-                                 on_change=lambda event: switch_thread(event.value)).classes('min-w-48')
+            previous = ui.select(history.threads(limit=10), label='최근 대화',
+                                 on_change=lambda event: switch_thread(event.value)
+                                 if event.value is not None else None).classes('w-56').props('outlined dense')
+            archive_button = ui.button('이전 대화 검색', icon='search',
+                                       on_click=lambda: open_archive()).props('outline')
             settings_button = ui.button('연결 설정', icon='settings', on_click=lambda: dialog.open()).props('outline')
         with ui.row().classes('w-full items-center gap-4'):
             connection = ui.label(f'{settings.port} · 연결 확인 필요')
             check_button = ui.button('연결 확인', on_click=check).props('flat')
-            model = ui.select({}, label='모델 선택', with_input=True, on_change=choose_model).classes('min-w-64 flex-1')
+            model_button = ui.button('모델 선택', icon='search',
+                                     on_click=lambda: open_models()).props('outline')
+            model_name = ui.label('').classes('grow break-all')
         ui.label('외부 전송: OpenRouter / 선택한 모델').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
         thread_title = ui.label('새 대화').classes('font-bold')
         transcript = ui.column().classes('w-full gap-2')
@@ -326,7 +341,7 @@ def render(db, *, local=False):
             include_history = ui.switch('이전 맥락 포함', value=True, on_change=lambda _: describe_context())
             context_note = ui.label('').classes('text-sm')
         goal = ui.textarea(placeholder='질문을 입력하세요', on_change=lambda _: send_button.set_enabled(
-            active is None and bool(model.value) and bool(goal.value.strip()))).props('outlined maxlength=4000').classes('w-full')
+            active is None and bool(picked_model) and bool(goal.value.strip()))).props('outlined maxlength=4000').classes('w-full')
         upload_input = ui.upload(label='이미지 첨부 · Ctrl+V · 1장, 최대 5 MiB', on_upload=upload,
                                  on_rejected=lambda: set_status('PNG, JPG, WebP 한 장(최대 5 MiB)을 선택하세요.'),
                                  auto_upload=True, max_file_size=MAX_IMAGE).props('accept="image/png,image/jpeg,image/webp"').classes('w-full')
@@ -372,6 +387,11 @@ def render(db, *, local=False):
         with ui.row().classes('items-center'):
             refresh_button = ui.button('모델 목록 새로고침', on_click=refresh).props('outline')
             save_button = ui.button('설정 저장', on_click=save)
+    open_models = search_dialog('모델 선택', '모델명 또는 ID 검색', available_models,
+                                lambda: picked_model, choose_model, '연결 설정에서 모델 목록을 새로고침하세요.')
+    open_archive = search_dialog('이전 대화 검색', '대화 제목 검색',
+                                 lambda: [(key, title, '') for key, title in history.threads().items()],
+                                 lambda: thread, switch_thread, '아직 저장된 대화가 없어요.')
     show_updated()
     apply_models()
     describe_context()
