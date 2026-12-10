@@ -419,6 +419,15 @@ def render(db, *, local=False):
                 const box = document.getElementById(GOAL_ID);
                 if (box && !box.readOnly && !box.dataset.composing) emit(box.value);
             }""".replace('GOAL_ID', json.dumps(f'c{goal.id}')))
+        goal.on('keydown', js_handler="""event => {
+            if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey ||
+                event.metaKey || event.isComposing || event.keyCode === 229 ||
+                event.currentTarget.dataset.composing) return;
+            event.preventDefault();
+            if (event.repeat || event.currentTarget.readOnly) return;
+            document.getElementById(SEND_ID)?.click();
+        }""".replace('SEND_ID', json.dumps(f'c{send_button.id}')))
+        ui.label('Enter 보내기 · Shift+Enter 줄바꿈').classes('text-xs text-gray-500')
         progress = ui.linear_progress(value=0, show_value=False).classes('w-full')
         progress.set_visibility(False)
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl gap-3'):
