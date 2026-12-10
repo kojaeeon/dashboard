@@ -1,5 +1,6 @@
 """Render AI answer text locally. Model output is never executable markup."""
 from html import escape
+from pathlib import Path
 
 from markdown_it import MarkdownIt
 from pygments import format, lex
@@ -23,6 +24,8 @@ LANGUAGES = {
     'xml': ('xml', 'XML'), 'json': ('json', 'JSON'), 'yaml': ('yaml', 'YAML'),
     'yml': ('yaml', 'YAML'), 'rust': ('rust', 'Rust'), 'toml': ('toml', 'TOML'),
 }
+DIAGRAM_PREVIEW = (Path(__file__).resolve().parents[1] / 'common' / 'ai_mermaid_preview.js').read_text(encoding='utf-8')
+
 FORMATTER = HtmlFormatter(nowrap=True, style='monokai', classprefix='syntax-')
 
 
@@ -42,13 +45,23 @@ def _code(tokens, idx, _options, _env):
                 contents = format(parts, FORMATTER)
         except ClassNotFound:
             pass
+    controls, preview = '', ''
+    if token.type == 'fence' and name == 'mermaid':
+        label = 'Mermaid'
+        controls = (
+            '<button class="ai-snippet-copy" type="button" data-ai-diagram-mode="text" '
+            'aria-pressed="true">텍스트</button>'
+            '<button class="ai-snippet-copy" type="button" data-ai-diagram-mode="render" '
+            'aria-pressed="false">렌더</button>'
+        )
+        preview = '<div class="ai-mermaid-preview" data-ai-diagram-preview="" hidden></div>'
     return (
         '<figure class="ai-snippet">\n'
         '<figcaption class="ai-snippet-bar">'
-        f'<span>{escape(label)}</span>'
+        f'<span>{escape(label)}</span><div class="ai-snippet-actions">{controls}'
         '<button class="ai-snippet-copy" type="button" data-ai-copy="" aria-label="코드 복사">'
-        '코드 복사</button></figcaption>'
-        f'<pre><code data-ai-code="">{contents}</code></pre>\n</figure>\n'
+        '코드 복사</button></div></figcaption>'
+        f'<pre><code data-ai-code="">{contents}</code></pre>{preview}\n</figure>\n'
     )
 
 
@@ -84,6 +97,12 @@ ANSWER_CSS = """
 .ai-md-answer .ai-snippet code { font-family: ui-monospace, Consolas, monospace; }
 .ai-md-answer .ai-snippet-copy { border-radius: .3rem; border: 1px solid #7c8ba3;
   background: #273244; color: #fff; cursor: pointer; padding: .15rem .5rem; }
+.ai-md-answer .ai-snippet-actions { display: flex; flex-wrap: wrap; gap: .25rem; justify-content: flex-end; }
+.ai-md-answer .ai-snippet-copy[aria-pressed="true"] { background: #dceaff; color: #112648; }
+.ai-md-answer .ai-snippet [hidden] { display: none !important; }
+.ai-md-answer .ai-mermaid-preview { padding: .45rem; }
+.ai-md-answer .ai-mermaid-frame { width: 100%; height: min(48vh, 24rem); min-height: 14rem;
+  display: block; background: #fff; border: 0; border-radius: .3rem; }
 .ai-md-answer .ai-snippet-copy:focus-visible { outline: 2px solid #a5d5ff; outline-offset: 2px; }
 """ + FORMATTER.get_style_defs('.ai-md-answer pre')
 

@@ -11,7 +11,7 @@ from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, loa
                                 request_bytes, save_catalog)
 from app.ai_chat.archive import archive_dialog
 from app.ai_chat.history import History, PAGE
-from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, render_answer
+from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, DIAGRAM_PREVIEW, render_answer
 from app.ai_chat.picker import search_dialog
 
 
@@ -208,6 +208,7 @@ def render(db, *, local=False):
                 ui.label(f"AI · {row['model']}").classes('text-xs font-bold')
                 block = ui.html(render_answer(row['answer']), sanitize=True).classes('ai-md-answer w-full')
                 block.on('click', js_handler=COPY_CODE)
+                block.on('click', js_handler=DIAGRAM_PREVIEW)
                 if row['id'] == search_target[0]:
                     target_element = question if search_target[1] == 'question' else block
                     target_element.classes('outline outline-2 outline-blue-500 rounded p-2 scroll-mt-24')
@@ -374,6 +375,7 @@ def render(db, *, local=False):
         submitted.set_visibility(False)
         answer = ui.html('', sanitize=True).classes('ai-md-answer w-full')
         answer.on('click', js_handler=COPY_CODE)
+        answer.on('click', js_handler=DIAGRAM_PREVIEW)
         reply_copy = ui.button('답변 전체 복사', icon='content_copy',
                                on_click=lambda: ui.clipboard.write(answer_raw)).props('flat')
         reply_copy.set_visibility(False)
