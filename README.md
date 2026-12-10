@@ -17,6 +17,12 @@ python -m app.main
 
 브라우저에서 http://127.0.0.1:8080 으로 접속합니다.
 
+## Windows x64 포터블
+
+ZIP을 폴더째 풀고 `Dashboard.exe`를 실행합니다. 기존 브라우저 실행은 위와 같습니다.
+기존 데이터·Chromium·PicoLink 경로 설정은 [포터블 안내서](portable/README.md)를 참고하세요.
+Windows 빌드는 GitHub Actions의 **Dashboard Windows portable**에서 실행됩니다.
+
 ## 메뉴
 
 - **MD 보기**: 로컬 폴더의 MD 열기·편집·원본 저장, SQLite 문서 저장·삭제, UTF-8 MD 불러오기(2MB), Mermaid 포함 미리보기. 새로고침하면 마지막으로 연 저장 문서 또는 등록 폴더의 MD를 다시 엽니다.

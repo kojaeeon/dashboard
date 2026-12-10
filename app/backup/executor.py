@@ -6,7 +6,7 @@ import re
 from uuid import uuid4
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-from app.backup.planner import ROOT
+from app.runtime import data_root
 from app.testing.report_store import write_report
 
 KST = timezone(timedelta(hours=9))
@@ -48,7 +48,7 @@ def execute_plan(plan, *, output_root=None, progress=None):
     if plan.operation != 'backup':
         raise ValueError('지원하지 않는 작업입니다.')
     run_id = datetime.now(KST).strftime('%Y%m%d_%H%M%S') + '-' + uuid4().hex[:8]
-    output = Path(output_root or ROOT / 'data' / 'backup_runs') / run_id
+    output = Path(output_root or data_root() / 'backup_runs') / run_id
     output.mkdir(parents=True, exist_ok=False)
     report = {'id': run_id, 'title': plan.manifest.title, 'operation': plan.operation,
               'scope': plan.scope, 'destination': plan.destination, 'status': 'running',

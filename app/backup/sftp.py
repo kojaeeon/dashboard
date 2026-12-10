@@ -11,7 +11,8 @@ from uuid import uuid4
 import paramiko
 
 from app.backup.executor import KST
-from app.backup.planner import ROOT, PlanFile, checked_child, digest, resolve_from
+from app.runtime import data_root
+from app.backup.planner import PlanFile, checked_child, digest, resolve_from
 from app.testing.report_store import write_report
 
 
@@ -69,7 +70,7 @@ def ensure_remote_directory(sftp, directory):
 def execute_copy(plan, *, output_root=None, progress=None):
     config = plan.manifest.sftp
     run_id = datetime.now(KST).strftime('%Y%m%d_%H%M%S') + '-' + uuid4().hex[:8]
-    output = Path(output_root or ROOT / 'data' / 'backup_runs') / run_id
+    output = Path(output_root or data_root() / 'backup_runs') / run_id
     output.mkdir(parents=True, exist_ok=False)
     report = {'id': run_id, 'title': plan.manifest.title, 'operation': 'sftp_copy',
               'status': 'running', 'error': '', 'report_path': str(output / 'result.json'),

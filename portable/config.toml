@@ -1,0 +1,5 @@
+# 경로는 이 파일이 있는 폴더 기준입니다. Windows 절대경로에는 작은따옴표를 쓰세요.
+# workspace_dir = 'C:\Work\dashboard'  # 기존 .env·images·app/pyscript를 사용하려면 지정
+# data_dir = 'C:\Work\dashboard\data' # 기본: workspace_dir 아래 data
+# chromium_exe = 'C:\Tools\Chromium\chrome.exe' # 기존 시나리오/브라우저 MD 지정값이 우선
+# pico_link_exe = 'C:\Tools\pico-link\pico-link.exe' # 이 값 지정 시 AI 연결 경로에 우선 적용

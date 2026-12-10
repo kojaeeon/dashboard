@@ -15,7 +15,7 @@ MAX_EVENT = 1024 * 1024
 MAX_GOAL = 4000
 PORT = re.compile(r'COM[1-9][0-9]{0,3}\Z')
 MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:+-]+\Z')
-PROJECT = Path(__file__).resolve().parents[2]
+from app.runtime import workspace_root
 
 
 @dataclass
@@ -37,12 +37,13 @@ class Settings:
         db.set_setting('ai_chat.settings', json.dumps(asdict(self), ensure_ascii=False))
 
     def tool(self):
-        if self.executable:
-            path = Path(self.executable)
+        executable = os.environ.get('KJA_PORTABLE_PICO_LINK') or self.executable
+        if executable:
+            path = Path(executable)
             if not path.is_absolute() or path.name.lower() != 'pico-link.exe':
                 raise ValueError('pico-link.exe의 전체 경로를 지정하세요.')
         else:
-            path = PROJECT / 'tools' / 'pico-link' / 'pico-link.exe'
+            path = workspace_root() / 'tools' / 'pico-link' / 'pico-link.exe'
         if os.name != 'nt':
             raise ValueError('COM 연결은 Pico가 꽂힌 Windows PC에서만 사용할 수 있어요.')
         if not path.is_file():

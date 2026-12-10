@@ -321,7 +321,7 @@ async def test_backup_page_creates_zip_and_requires_new_plan(user, tmp_path, mon
         'deploy': {'method': 'ftp'},
     }) + '---\n', encoding='utf-8')
     monkeypatch.setattr(backup, 'SAMPLE_PATH', sample)
-    monkeypatch.setattr(executor, 'ROOT', tmp_path)
+    monkeypatch.setattr(executor, 'data_root', lambda: tmp_path / 'data')
     db = Database(str(tmp_path / 'backup.db'))
 
     @ui.page('/backup-only')

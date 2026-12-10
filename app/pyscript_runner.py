@@ -5,6 +5,7 @@ from inspect import isawaitable
 from pathlib import Path
 import re
 import runpy
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,11 @@ from threading import Lock
 import tokenize
 
 
-SCRIPT_DIR = Path(__file__).resolve().parent / 'pyscript'
+from app.runtime import workspace_root, worker_python
+
+BUILTIN_SCRIPTS = Path(__file__).resolve().parent / 'pyscript'
+portable_scripts = workspace_root() / 'app' / 'pyscript'
+SCRIPT_DIR = portable_scripts if os.environ.get('KJA_PORTABLE_WORKSPACE') and portable_scripts.is_dir() else BUILTIN_SCRIPTS
 OUTPUT_LIMIT = 64 * 1024
 _ENCODING_COOKIE = re.compile(r'^#.*?coding[:=]\s*[-\w.]+')
 _active: set[str] = set()
@@ -72,8 +77,9 @@ def run_script(name: str) -> ScriptResult:
     try:
         with tempfile.TemporaryFile() as output:
             process = subprocess.run(
-                [sys.executable, '-X', 'utf8', '-u', '-m', 'app.pyscript_runner', name],
+                [worker_python(), '-X', 'utf8', '-u', '-m', 'app.pyscript_runner', name],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                 check=False,
             )
             size = output.seek(0, 2)

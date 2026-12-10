@@ -6,7 +6,8 @@ from nicegui import run, ui
 from app.common.database import LAST_UI_TEST_DOCUMENT
 from app.common.document_tree import DocumentPicker
 from app.common.local_library import markdown_files
-from app.testing.runner import ROOT, UITestRun
+from app.testing.runner import UITestRun
+from app.runtime import SOURCE_ROOT as ROOT
 from app.testing.scenario import BrowserConfig, effective_browser, parse_browser_config, parse_scenario, scenario_preview
 
 SAMPLE_PATH = ROOT / 'examples' / 'ui-test-smoke.md'

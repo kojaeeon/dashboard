@@ -9,3 +9,4 @@ data/
 *.db-shm
 .openidea/
 .playwright-cli/
+dist/

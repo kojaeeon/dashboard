@@ -8,7 +8,8 @@ from app.common.document_tree import DocumentPicker
 from app.common.local_library import local_library, markdown_files
 from app.backup.executor import execute_plan
 from app.backup.manifest import parse_manifest
-from app.backup.planner import ROOT, build_plan
+from app.backup.planner import build_plan
+from app.runtime import SOURCE_ROOT as ROOT, workspace_root
 from app.backup.sftp import build_copy_plan, execute_copy
 
 SAMPLE_PATH = ROOT / 'examples' / 'backup.md'
@@ -102,7 +103,7 @@ def render(db):
             ui.notify('설정 문서는 2MB 이하로 작성하세요.', type='warning')
             return False
         source.set_value(content)
-        base.set_value(str(ROOT))
+        base.set_value(str(workspace_root()))
         file_select.set_value(None)
         set_saved_source(document)
         configure()
@@ -118,7 +119,7 @@ def render(db):
             if e.file.size() > 2 * 1024 * 1024:
                 raise ValueError('설정 문서는 2MB 이하로 작성하세요.')
             source.set_value((await e.file.read()).decode('utf-8-sig'))
-            base.set_value(str(ROOT))
+            base.set_value(str(workspace_root()))
             set_saved_source(None)
             file_select.set_value(None)
             configure()

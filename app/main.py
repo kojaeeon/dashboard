@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 from dotenv import load_dotenv
 from nicegui import ui, app as nicegui_app
 from app.common.database import Database
@@ -7,11 +6,12 @@ from app.common.markdown_viewer import MermaidRenderer
 from app.common.pipelines import POLL_SECONDS, PipelineMonitor
 from app.menu import build_menu
 from app.theme import apply_theme
+from app.runtime import workspace_root
 from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, pyscript, ai_chat
 
 load_dotenv()
 
-IMAGE_DIR = Path(__file__).resolve().parents[1] / 'images'
+IMAGE_DIR = workspace_root() / 'images'
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 nicegui_app.add_static_files('/images', str(IMAGE_DIR))
 
@@ -58,7 +58,7 @@ def index():
             ai_chat.render(db, local=bool(local))
 
 
-def run():
+def run(*, native=False):
     global pipeline_monitor
     pipeline_monitor = PipelineMonitor(db)
 
@@ -66,8 +66,14 @@ def run():
         nicegui_app.timer(POLL_SECONDS, pipeline_monitor.poll)
 
     nicegui_app.on_startup(start_pipeline_monitor)
-    ui.run(title='KJA_BOARD', host=os.getenv('DASHBOARD_HOST', '127.0.0.1'),
-           port=int(os.getenv('DASHBOARD_PORT', '8080')), reload=False)
+    if native:
+        nicegui_app.native.settings['ALLOW_DOWNLOADS'] = True
+        nicegui_app.native.start_args['gui'] = 'edgechromium'
+        ui.run(title='KJA Dashboard', host='127.0.0.1', port=0, native=True,
+               window_size=(1350, 870), reload=False)
+    else:
+        ui.run(title='KJA_BOARD', host=os.getenv('DASHBOARD_HOST', '127.0.0.1'),
+               port=int(os.getenv('DASHBOARD_PORT', '8080')), reload=False)
 
 
 if __name__ == '__main__':

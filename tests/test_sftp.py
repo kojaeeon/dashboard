@@ -155,7 +155,7 @@ async def test_ftp_button_executes_frontmatter_files(user, copy_setup, monkeypat
     data['sftp'] = {'host': 'server.example', 'username': 'deploy', 'password': 'secret-password'}
     sample.write_text('---\n' + yaml.safe_dump(data) + '---\n', encoding='utf-8')
     monkeypatch.setattr(backup, 'SAMPLE_PATH', sample)
-    monkeypatch.setattr(sftp, 'ROOT', env.base)
+    monkeypatch.setattr(sftp, 'data_root', lambda: env.base / 'data')
 
     @ui.page('/sftp-copy')
     def page():
@@ -186,8 +186,8 @@ async def test_backup_table_keeps_missing_targets_blank_before_and_after_zip(use
     sample = env.base / 'mixed.md'
     sample.write_text('---\n' + yaml.safe_dump(data) + '---\n', encoding='utf-8')
     monkeypatch.setattr(backup, 'SAMPLE_PATH', sample)
-    monkeypatch.setattr(executor, 'ROOT', env.base)
-    monkeypatch.setattr(sftp, 'ROOT', env.base)
+    monkeypatch.setattr(executor, 'data_root', lambda: env.base / 'data')
+    monkeypatch.setattr(sftp, 'data_root', lambda: env.base / 'data')
 
     @ui.page('/mixed-backup')
     def page():

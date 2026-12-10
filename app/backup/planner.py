@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.backup.manifest import Manifest, relative_path
 
-ROOT = Path(__file__).resolve().parents[2]
+from app.runtime import data_root
 
 
 def digest(path):
@@ -81,8 +81,8 @@ def build_plan(manifest, base, operation='backup', scope=None, categories=None):
     if scope not in {'all', 'files', 'categories'}:
         raise ValueError('전체 / 파일별 / 유형별 범위를 선택하세요.')
     destination = str(backup_dir)
-    excluded_roots = [backup_dir, (ROOT / 'data' / 'backup_runs').resolve(),
-                      (ROOT / 'data' / 'deployments').resolve()]
+    excluded_roots = [backup_dir, (data_root() / 'backup_runs').resolve(),
+                      (data_root() / 'deployments').resolve()]
 
     def allowed(path):
         if not path.is_relative_to(project):
