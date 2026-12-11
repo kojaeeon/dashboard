@@ -3,8 +3,11 @@ import ctypes
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import socket
 import sys
 import tomllib
+
+from app.runtime import DEFAULT_PORTABLE_PORT
 
 WEBVIEW_ID = r'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 
@@ -15,6 +18,7 @@ class Config:
     data_dir: Path
     chromium_exe: Path | None
     pico_link_exe: Path | None
+    port: int = DEFAULT_PORTABLE_PORT
 
     @classmethod
     def read(cls, root: Path):
@@ -24,7 +28,7 @@ class Config:
                 raw = tomllib.load(stream)
         else:
             raw = {}
-        fields = {'workspace_dir', 'data_dir', 'chromium_exe', 'pico_link_exe'}
+        fields = {'workspace_dir', 'data_dir', 'chromium_exe', 'pico_link_exe', 'port'}
         if raw.keys() - fields:
             raise ValueError('config.toml에 알 수 없는 설정 이름이 있습니다.')
 
@@ -37,8 +41,11 @@ class Config:
         workspace = location('workspace_dir', root)
         if not workspace.is_dir():
             raise ValueError('workspace_dir 폴더가 없습니다. 기존 대시보드 루트를 확인하세요.')
+        port = raw.get('port', DEFAULT_PORTABLE_PORT)
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError('config.toml의 port는 1~65535 사이 정수여야 합니다.')
         return cls(workspace, location('data_dir', workspace / 'data'),
-                   location('chromium_exe'), location('pico_link_exe'))
+                   location('chromium_exe'), location('pico_link_exe'), port)
 
     def apply(self):
         # Match the original app's relative-path and dotenv semantics.
@@ -55,6 +62,18 @@ class Config:
                 os.environ[key] = str(value)
             else:
                 os.environ.pop(key, None)
+
+
+def ensure_port_available(port):
+    # Do not point the native window at an unrelated local service on this port.
+    with socket.socket() as listener:
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            listener.bind(('127.0.0.1', port))
+        except OSError:
+            raise ValueError(f'127.0.0.1:{port} 포트를 열 수 없습니다. '
+                             '이미 실행 중인 앱을 닫거나 config.toml의 port를 바꾸세요.') from None
 
 
 def webview_installed():
@@ -91,8 +110,9 @@ def main():
             sys.stderr = sys.stderr or log
         if config.workspace_dir != root:
             sys.path.append(str(config.workspace_dir))  # explicitly configured local plugins
+        ensure_port_available(config.port)
         from app.main import run
-        run(native=True)
+        run(native=True, native_port=config.port)
         return 0
     except Exception as error:
         if sys.stderr is not None:

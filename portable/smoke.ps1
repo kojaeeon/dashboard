@@ -10,26 +10,16 @@ Expand-Archive -LiteralPath $zip -DestinationPath $test
 $root = Join-Path $test 'Dashboard-portable'
 $python = Join-Path $root 'runtime\python.exe'
 $fixture = Join-Path $root 'fixture data'
-"data_dir = 'fixture data'" | Set-Content -LiteralPath (Join-Path $root 'config.toml')
+$appPort = 18761
+@("data_dir = 'fixture data'", "port = $appPort") | Set-Content -LiteralPath (Join-Path $root 'config.toml')
 Push-Location (Join-Path $root 'runtime')
 try {
     & $python -c "import launch; assert launch.webview_installed(), 'CI needs WebView2'"
     & $python -m app.testing.worker --help
     & $python -c "from app.pyscript_runner import list_scripts; assert list_scripts()"
-    & $python -c "import sys; from app.common.database import Database; from app.ai_chat.history import History; History(Database(sys.argv[1])).append(None, 'Selection smoke', 'Before: copy only this part. After.', 'test/local')" (Join-Path $fixture 'dashboard.db')
 }
 finally { Pop-Location }
-# Inspect the actual WebView2 in this disposable CI run only.
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-$listener.Start()
-$cdpPort = $listener.LocalEndpoint.Port
-$listener.Stop()
-$previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-try {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$cdpPort"
-    $launcher = Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -PassThru
-}
-finally { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousBrowserArgs }
+$launcher = Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -PassThru
 $workerPid = $null
 try {
     $until = (Get-Date).AddSeconds(75)
@@ -42,6 +32,7 @@ try {
         $workerPid = $server.ProcessId
         $ports = @(Get-NetTCPConnection -OwningProcess $workerPid -State Listen -ErrorAction SilentlyContinue)
         if (-not $ports) { continue }
+        if ($appPort -notin $ports.LocalPort) { throw 'Configured port was not used' }
         if ($ports.LocalAddress | Where-Object { $_ -ne '127.0.0.1' }) { throw 'Non-loopback Dashboard listener' }
         try { $page = Invoke-WebRequest "http://127.0.0.1:$($ports[0].LocalPort)/" -TimeoutSec 5 }
         catch { continue }
@@ -52,7 +43,6 @@ try {
             (Test-Path (Join-Path $fixture 'dashboard.db'))
     } while (-not $verified -and (Get-Date) -lt $until)
     if (-not $verified) { throw 'Native window, localhost page or configured SQLite path was not observed' }
-    & $python (Join-Path $PSScriptRoot 'smoke_selection.py') $cdpPort
     if (-not $view.CloseMainWindow()) { throw 'Could not close Dashboard window' }
     if (-not $launcher.WaitForExit(15000)) { throw 'Local server did not exit after closing the window' }
     if ($launcher.ExitCode -ne 0) { throw "Launcher exit code $($launcher.ExitCode)" }
@@ -64,3 +54,13 @@ finally {
         & taskkill.exe /PID $launcher.Id /T /F
     }
 }
+
+# Verify the same native launch settings in WebView2 without opening a debugger port.
+$env:DASHBOARD_DB_PATH = Join-Path $fixture 'dashboard.db'
+$probe = Join-Path $PSScriptRoot 'smoke_selection.py'
+$nativeProbe = Start-Process -FilePath $python -ArgumentList @( ('"{0}"' -f $probe), '18762') -NoNewWindow -PassThru
+if (-not $nativeProbe.WaitForExit(45000)) {
+    & taskkill.exe /PID $nativeProbe.Id /T /F
+    throw 'Native selection probe timed out'
+}
+if ($nativeProbe.ExitCode -ne 0) { throw "Native selection probe failed: $($nativeProbe.ExitCode)" }

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import sys
 
+DEFAULT_PORTABLE_PORT = 8000
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 
 

@@ -6,7 +6,7 @@ from app.common.markdown_viewer import MermaidRenderer
 from app.common.pipelines import POLL_SECONDS, PipelineMonitor
 from app.menu import build_menu
 from app.theme import apply_theme
-from app.runtime import workspace_root
+from app.runtime import DEFAULT_PORTABLE_PORT, workspace_root
 from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, pyscript, ai_chat
 
 load_dotenv()
@@ -58,7 +58,7 @@ def index():
             ai_chat.render(db, local=bool(local))
 
 
-def run(*, native=False):
+def run(*, native=False, native_port=DEFAULT_PORTABLE_PORT):
     global pipeline_monitor
     pipeline_monitor = PipelineMonitor(db)
 
@@ -71,7 +71,7 @@ def run(*, native=False):
         nicegui_app.native.window_args['text_select'] = True
         nicegui_app.native.settings['ALLOW_DOWNLOADS'] = True
         nicegui_app.native.start_args['gui'] = 'edgechromium'
-        ui.run(title='KJA Dashboard', host='127.0.0.1', port=0, native=True,
+        ui.run(title='KJA Dashboard', host='127.0.0.1', port=native_port, native=True,
                window_size=(1350, 870), reload=False)
     else:
         ui.run(title='KJA_BOARD', host=os.getenv('DASHBOARD_HOST', '127.0.0.1'),

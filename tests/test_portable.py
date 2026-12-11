@@ -1,16 +1,18 @@
 from pathlib import Path
 import os
+import socket
 
 import pytest
 
 from app.runtime import SOURCE_ROOT, data_root, workspace_root, worker_python
-from portable.launch import Config
+from portable.launch import Config, ensure_port_available
 
 
 def test_config_defaults(tmp_path):
     conf = Config.read(tmp_path)
     assert conf.workspace_dir == tmp_path
     assert conf.data_dir == tmp_path / 'data'
+    assert conf.port == 8000
     assert conf.chromium_exe is None and conf.pico_link_exe is None
 
 
@@ -44,6 +46,27 @@ def test_invalid_config_reports_error(tmp_path, config):
     (tmp_path / 'config.toml').write_text(config)
     with pytest.raises(ValueError):
         Config.read(tmp_path)
+
+
+def test_configured_port(tmp_path):
+    (tmp_path / 'config.toml').write_text('port = 8765\n')
+    assert Config.read(tmp_path).port == 8765
+
+
+@pytest.mark.parametrize('value', ['0', '65536', '-1', 'true', '1.5', '"8000"'])
+def test_invalid_port_rejected(tmp_path, value):
+    (tmp_path / 'config.toml').write_text(f'port = {value}\n')
+    with pytest.raises(ValueError, match='port'):
+        Config.read(tmp_path)
+
+
+def test_no_attach_to_an_existing_local_listener():
+    with socket.socket() as existing:
+        existing.bind(('127.0.0.1', 0))
+        existing.listen()
+        port = existing.getsockname()[1]
+        with pytest.raises(ValueError, match=str(port)):
+            ensure_port_available(port)
 
 
 def test_source_defaults(monkeypatch):

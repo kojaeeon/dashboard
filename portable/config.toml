@@ -3,3 +3,4 @@
 # data_dir = 'C:\Work\dashboard\data' # 기본: workspace_dir 아래 data
 # chromium_exe = 'C:\Tools\Chromium\chrome.exe' # 기존 시나리오/브라우저 MD 지정값이 우선
 # pico_link_exe = 'C:\Tools\pico-link\pico-link.exe' # 이 값 지정 시 AI 연결 경로에 우선 적용
+# port = 8000 # 생략하면 8000, 다른 포트를 쓰려면 주석을 풀고 숫자를 바꿉니다.
