@@ -18,7 +18,9 @@ def main():
                 const node = document.createElement('p');
                 node.textContent = 'Before: copy only this part. After.';
                 document.body.appendChild(node);
-                const allowed = getComputedStyle(node).userSelect !== 'none' &&
+                const brand = document.querySelector('img.brand-symbol');
+                const allowed = brand?.getAttribute('src') === '/assets/red-dash.svg' &&
+                    getComputedStyle(node).userSelect !== 'none' &&
                     getComputedStyle(document.body).userSelect !== 'none';
                 node.remove();
                 return allowed;
@@ -29,8 +31,8 @@ def main():
     app.native.on('loaded', check)
     run(native=True, native_port=int(sys.argv[1]))
     if not result:
-        raise SystemExit('Text selection is disabled in the native WebView2 document')
-    print('Native WebView2 allows document text selection.')
+        raise SystemExit('Brand mark or text selection is missing in the native WebView2 document')
+    print('Native WebView2 shows the brand mark and allows text selection.')
 
 
 if __name__ == '__main__':

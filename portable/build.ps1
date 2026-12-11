@@ -23,7 +23,11 @@ git archive --format=zip "--output=$sourceArchive" HEAD app examples docs
 Expand-Archive -LiteralPath $sourceArchive -DestinationPath $runtime
 Copy-Item portable/launch.py $runtime
 Copy-Item portable/config.toml,portable/README.md $package
-cl.exe /nologo /O2 /std:c17 /W3 /DUNICODE /D_UNICODE portable/launcher.c /Fo:"$dist\launcher.obj" /link /SUBSYSTEM:WINDOWS /OUT:"$package\Dashboard.exe" user32.lib
+$iconResource = Join-Path $dist 'launcher.res'
+Push-Location 'portable'
+try { rc.exe /nologo /fo "$iconResource" launcher.rc }
+finally { Pop-Location }
+cl.exe /nologo /O2 /std:c17 /W3 /DUNICODE /D_UNICODE portable/launcher.c /Fo:"$dist\launcher.obj" "$iconResource" /link /SUBSYSTEM:WINDOWS /OUT:"$package\Dashboard.exe" user32.lib
 
 # Confirm import isolation, packaged resources and executable architecture before zipping.
 & "$runtime\python.exe" -X utf8 -c "import app.runtime, nicegui, webview, playwright, sqlite3; assert app.runtime.SOURCE_ROOT.name == 'runtime'; assert (app.runtime.SOURCE_ROOT / 'app/docs/templates/default.md').is_file()"

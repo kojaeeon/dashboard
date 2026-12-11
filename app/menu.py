@@ -6,7 +6,7 @@ def build_menu(*, app_theme, mermaid_theme, mermaid_themes,
                on_app_theme, on_mermaid_theme):
     with ui.header().classes('studio-header'):
         with ui.row().classes('items-center gap-3'):
-            ui.icon('auto_awesome').classes('brand-symbol')
+            ui.element('img').props('src=/assets/red-dash.svg alt=""').classes('brand-symbol')
             with ui.column().classes('gap-0'):
                 ui.label('KJA_BOARD').classes('brand-name')
                 ui.label('PERSONAL WORKSPACE').classes('brand-caption')

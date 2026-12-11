@@ -26,5 +26,5 @@ main_file = ""
 
 
 [tool.setuptools.package-data]
-app = ["docs/templates/*.md", "scenario/template/*.ods", "common/*.js", "common/*.css", "common/mindmap_vendor/*", "common/calendar_vendor/*.js", "common/calendar_vendor/*LICENSE*", "common/calendar_vendor/README.md"]
+app = ["branding/*.svg", "branding/*.ico", "docs/templates/*.md", "scenario/template/*.ods", "common/*.js", "common/*.css", "common/mindmap_vendor/*", "common/calendar_vendor/*.js", "common/calendar_vendor/*LICENSE*", "common/calendar_vendor/README.md"]
 

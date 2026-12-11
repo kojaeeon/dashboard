@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+ <defs>
+  <linearGradient id="red" x2=".78" y2="1"><stop stop-color="#ff604a"/><stop offset=".52" stop-color="#f22f42"/><stop offset="1" stop-color="#b8072d"/></linearGradient>
+  <linearGradient id="edge" x2=".8" y2="1"><stop stop-color="#ff9a78"/><stop offset=".57" stop-color="#b51235"/><stop offset="1" stop-color="#670823"/></linearGradient>
+  <linearGradient id="bone" x2=".6" y2="1"><stop stop-color="#fffdf3"/><stop offset="1" stop-color="#ffddbe"/></linearGradient>
+  <linearGradient id="gold" x2=".7" y2="1"><stop stop-color="#ffdf78"/><stop offset="1" stop-color="#ff9a3c"/></linearGradient>
+ </defs>
+ <rect x="12" y="12" width="232" height="232" rx="53" fill="url(#red)" stroke="url(#edge)" stroke-width="4"/>
+ <path d="M26 182V67a41 41 0 0 1 41-41h123" stroke="#ffac8c" stroke-opacity=".32" stroke-width="4" fill="none" stroke-linecap="round"/>
+ <path d="M62 58h66c51 0 83 31 83 72s-33 73-84 73H62a15 15 0 0 1-15-15V73a15 15 0 0 1 15-15Z" fill="#4a0b20" opacity=".35" transform="translate(3 8)"/>
+ <path d="M62 58h66c51 0 83 31 83 72s-33 73-84 73H62a15 15 0 0 1-15-15V73a15 15 0 0 1 15-15Z" fill="#28121e"/>
+ <path d="M63 67h42v127H63a7 7 0 0 1-7-7V74a7 7 0 0 1 7-7" fill="url(#bone)"/>
+ <path d="M121 90l75 15a57 57 0 0 1 6 18h-81z" fill="url(#bone)"/>
+ <path d="m121 139 76 5c-7 23-26 50-70 50h-6z" fill="url(#gold)"/>
+ <path d="m111 67 80 18 10 23-90-19z" fill="#28121e"/>
+ <path d="M172 103v20h-18v-23z" fill="#28121e"/>
+</svg>

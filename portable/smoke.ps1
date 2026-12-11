@@ -8,6 +8,17 @@ if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum 
 $test = Join-Path $env:RUNNER_TEMP 'Dashboard portable 테스트'
 Expand-Archive -LiteralPath $zip -DestinationPath $test
 $root = Join-Path $test 'Dashboard-portable'
+# Shell extraction exercises the embedded icon resource, independent of WebView2.
+Add-Type -AssemblyName System.Drawing
+$embedded = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $root 'Dashboard.exe'))
+if (-not $embedded) { throw 'No executable icon' }
+try {
+    $bitmap = $embedded.ToBitmap()
+    try {
+        $red = $bitmap.GetPixel([int]($bitmap.Width * 0.5), [int]($bitmap.Height * 0.17))
+        if ($red.R -lt 140 -or $red.R -lt ($red.G * 2)) { throw 'The EXE does not expose the Red Dash icon' }
+    } finally { $bitmap.Dispose() }
+} finally { $embedded.Dispose() }
 $python = Join-Path $root 'runtime\python.exe'
 $fixture = Join-Path $root 'fixture data'
 $appPort = 18761
@@ -43,6 +54,10 @@ try {
             (Test-Path (Join-Path $fixture 'dashboard.db'))
     } while (-not $verified -and (Get-Date) -lt $until)
     if (-not $verified) { throw 'Native window, localhost page or configured SQLite path was not observed' }
+    $brand = Invoke-WebRequest "http://127.0.0.1:$appPort/assets/red-dash.svg" -TimeoutSec 5
+    if ($brand.StatusCode -ne 200 -or [string]$page.Content -notmatch 'red-dash.svg') {
+        throw 'The KJA_BOARD header icon is missing from the portable app'
+    }
     if (-not $view.CloseMainWindow()) { throw 'Could not close Dashboard window' }
     if (-not $launcher.WaitForExit(15000)) { throw 'Local server did not exit after closing the window' }
     if ($launcher.ExitCode -ne 0) { throw "Launcher exit code $($launcher.ExitCode)" }

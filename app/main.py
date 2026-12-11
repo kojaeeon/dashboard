@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 from nicegui import ui, app as nicegui_app
 from app.common.database import Database
@@ -14,6 +15,8 @@ load_dotenv()
 IMAGE_DIR = workspace_root() / 'images'
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 nicegui_app.add_static_files('/images', str(IMAGE_DIR))
+BRANDING_DIR = Path(__file__).resolve().parent / 'branding'
+nicegui_app.add_static_file(local_file=BRANDING_DIR / 'red-dash.svg', url_path='/assets/red-dash.svg')
 
 db = Database(os.getenv('DASHBOARD_DB_PATH', 'data/dashboard.db'))
 pipeline_monitor = None
@@ -72,10 +75,10 @@ def run(*, native=False, native_port=DEFAULT_PORTABLE_PORT):
         nicegui_app.native.settings['ALLOW_DOWNLOADS'] = True
         nicegui_app.native.start_args['gui'] = 'edgechromium'
         ui.run(title='KJA Dashboard', host='127.0.0.1', port=native_port, native=True,
-               window_size=(1350, 870), reload=False)
+               window_size=(1350, 870), favicon=BRANDING_DIR / 'red-dash.ico', reload=False)
     else:
         ui.run(title='KJA_BOARD', host=os.getenv('DASHBOARD_HOST', '127.0.0.1'),
-               port=int(os.getenv('DASHBOARD_PORT', '8080')), reload=False)
+               port=int(os.getenv('DASHBOARD_PORT', '8080')), favicon=BRANDING_DIR / 'red-dash.svg', reload=False)
 
 
 if __name__ == '__main__':

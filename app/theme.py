@@ -12,7 +12,7 @@ def apply_theme():
         .studio-header { background: #181d19; color: #ede9df;
             padding: 22px 48px; border-bottom: 1px solid #b89a6040;
             box-shadow: none; justify-content: space-between; align-items: center; }
-        .brand-symbol { color: #cbb788; font-size: 30px; margin-right: 6px; }
+        .brand-symbol { width: 36px; height: 36px; flex: none; margin-right: 4px; }
         .brand-name { letter-spacing: .28em; font-size: 23px;
             font-family: Georgia, serif; }
         .brand-caption { font-size: 9px; letter-spacing: .24em; color: #a8afa5; }
