@@ -67,6 +67,8 @@ def run(*, native=False):
 
     nicegui_app.on_startup(start_pipeline_monitor)
     if native:
+        # pywebview otherwise disables mouse selection of ordinary page text.
+        nicegui_app.native.window_args['text_select'] = True
         nicegui_app.native.settings['ALLOW_DOWNLOADS'] = True
         nicegui_app.native.start_args['gui'] = 'edgechromium'
         ui.run(title='KJA Dashboard', host='127.0.0.1', port=0, native=True,

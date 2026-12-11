@@ -16,9 +16,20 @@ try {
     & $python -c "import launch; assert launch.webview_installed(), 'CI needs WebView2'"
     & $python -m app.testing.worker --help
     & $python -c "from app.pyscript_runner import list_scripts; assert list_scripts()"
+    & $python -c "import sys; from app.common.database import Database; from app.ai_chat.history import History; History(Database(sys.argv[1])).append(None, 'Selection smoke', 'Before: copy only this part. After.', 'test/local')" (Join-Path $fixture 'dashboard.db')
 }
 finally { Pop-Location }
-$launcher = Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -PassThru
+# Inspect the actual WebView2 in this disposable CI run only.
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$cdpPort = $listener.LocalEndpoint.Port
+$listener.Stop()
+$previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+try {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$cdpPort"
+    $launcher = Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -PassThru
+}
+finally { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousBrowserArgs }
 $workerPid = $null
 try {
     $until = (Get-Date).AddSeconds(75)
@@ -41,6 +52,7 @@ try {
             (Test-Path (Join-Path $fixture 'dashboard.db'))
     } while (-not $verified -and (Get-Date) -lt $until)
     if (-not $verified) { throw 'Native window, localhost page or configured SQLite path was not observed' }
+    & $python (Join-Path $PSScriptRoot 'smoke_selection.py') $cdpPort
     if (-not $view.CloseMainWindow()) { throw 'Could not close Dashboard window' }
     if (-not $launcher.WaitForExit(15000)) { throw 'Local server did not exit after closing the window' }
     if ($launcher.ExitCode -ne 0) { throw "Launcher exit code $($launcher.ExitCode)" }
