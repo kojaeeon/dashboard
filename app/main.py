@@ -31,6 +31,8 @@ def index():
         app_theme=db.setting('app_theme', 'light'),
         mermaid_theme=theme if theme in MermaidRenderer.THEMES else 'default',
         mermaid_themes=MermaidRenderer.THEMES,
+        header_collapsed=db.setting('header_collapsed', '0') == '1',
+        on_header_collapsed=lambda collapsed: db.set_setting('header_collapsed', '1' if collapsed else '0'),
         on_app_theme=lambda e: handlers['app_theme'](e) if handlers else None,
         on_mermaid_theme=lambda e: handlers['mermaid_theme'](e) if handlers else None,
     )

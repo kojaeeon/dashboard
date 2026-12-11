@@ -20,7 +20,13 @@ def apply_theme():
         .studio-header .q-field__label, .studio-header .q-field__native,
         .studio-header .q-field__marginal { color: #d4ccba; }
         .studio-header .q-field__control:before { border-color: #ffffff30; }
-        .studio-navigation { border-bottom: 1px solid #b89a6030; }
+        .studio-navigation-row { border-bottom: 1px solid #b89a6030; gap: 0; }
+        .studio-navigation { flex: 1 1 0; min-width: 0; }
+        .studio-header-toggle { flex: none; width: 38px; min-height: 38px;
+            color: #775a28; border: 1px solid #cbb78880; }
+        .studio-collapse-header, .body--dark .studio-expand-header { color: #e5cd98; }
+        .studio-expand-header { margin-inline: 8px; }
+        html:has(.q-header--hidden.studio-header) { scroll-padding-top: 0 !important; }
         .studio-navigation .q-tabs__content { justify-content: flex-start; gap: 26px; }
         .studio-navigation .q-tab { padding: 12px 6px 20px; min-height: 64px; }
         .q-tab--active { color: #b89a60; }
@@ -103,8 +109,8 @@ def apply_theme():
         @media(max-width: 768px) {
             .nicegui-content { padding: 20px 72px 40px 16px; }
             .studio-header { padding: 18px 20px; gap: 20px; }
-            .appearance-controls { width: 100%; }
-            .appearance-controls .q-field { flex: 1; min-width: 110px; }
+            .appearance-controls { width: 100%; gap: 8px; }
+            .appearance-controls .q-field { flex: 1; min-width: 0; }
             .q-card { padding: 18px; }
         }
     ''')
