@@ -12,7 +12,7 @@ from app.ai_chat.history import MAX_CONTEXT
 
 MAX_IMAGE = 5 * 1024 * 1024
 MAX_EVENT = 1024 * 1024
-MAX_GOAL = 4000
+MAX_GOAL = 20_000
 PORT = re.compile(r'COM[1-9][0-9]{0,3}\Z')
 MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:+-]+\Z')
 from app.runtime import workspace_root
@@ -104,8 +104,10 @@ def save_catalog(db, event):
 
 
 def request_bytes(goal, model, data, context=b''):
-    if not 1 <= len(goal.strip()) <= MAX_GOAL or not MODEL.fullmatch(model) or len(model) > 160:
-        raise ValueError('질문(최대 4,000자)과 모델을 확인하세요.')
+    if not goal.strip() or len(goal) > MAX_GOAL:
+        raise ValueError(f'질문은 최대 {MAX_GOAL:,}자예요. 초과한 원문은 입력창에 남아 있어요.')
+    if not MODEL.fullmatch(model) or len(model) > 160:
+        raise ValueError('모델을 확인하세요.')
     mime = image_type(data) if data else None
     if len(context) > MAX_CONTEXT:
         raise ValueError('이전 맥락은 최대 1MB까지 보낼 수 있어요.')

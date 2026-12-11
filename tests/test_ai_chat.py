@@ -53,3 +53,11 @@ print(json.dumps({'type':'cancelled'}), flush=True)
                 await link.cancel()
         return seen
     assert await asyncio.wait_for(run(), 8) == ['waiting', 'cancelled']
+
+@pytest.mark.parametrize('char', ['한', '😀', '\x01'])
+def test_long_question_round_trip(char):
+    goal = char * 20_000
+    meta = json.loads(request_bytes(goal, 'sample/demo', b'').partition(b'\n')[0])
+    assert meta['goal'] == goal
+    with pytest.raises(ValueError, match='20,000'):
+        request_bytes(goal + char, 'sample/demo', b'')

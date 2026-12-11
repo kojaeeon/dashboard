@@ -7,7 +7,7 @@ import sqlite3
 from PIL import Image
 from nicegui import ui
 
-from app.ai_chat.client import (Link, MAX_IMAGE, PORT, Settings, image_type, load_catalog,
+from app.ai_chat.client import (Link, MAX_GOAL, MAX_IMAGE, PORT, Settings, image_type, load_catalog,
                                 request_bytes, save_catalog)
 from app.ai_chat.archive import archive_dialog
 from app.ai_chat.history import History, PAGE
@@ -90,7 +90,7 @@ def render(db, *, local=False):
                 elif kind == 'error' and not active.cancel_requested:
                     message = str(event.get('message', 'Pico 또는 Pi 응답 오류'))
                     if operation == 'ai-ask-context':
-                        message += ' (맥락 전송: pico-link 0.5.1과 Pi·Pico 업데이트 필요)'
+                        message += ' (맥락 전송: pico-link 0.5.1 이상과 호환 Pi·Pico 필요)'
                     raise ValueError(message)
             if operation == 'list':
                 # The address is never changed automatically.
@@ -286,7 +286,7 @@ def render(db, *, local=False):
     def reset_draft():
         ui.run_javascript(
             f'{{ const box = document.getElementById("c{goal.id}"); '
-            'if (box) { box.value = ""; delete box.dataset.composing; } }'
+            'if (box) { box.value = ""; delete box.dataset.composing; box.dispatchEvent(new Event("input")); } }'
         )
 
     async def ask(event):
@@ -299,7 +299,7 @@ def render(db, *, local=False):
                 return
             question, picked = event.args.strip(), picked_model or ''
             context, count = history.context(thread) if include_history.value else (b'', 0)
-            payload = request_bytes(question, picked, img, context)
+            payload = request_bytes(event.args, picked, img, context)
         except (ValueError, sqlite3.Error) as exc:
             set_status(str(exc))
             return
@@ -384,8 +384,18 @@ def render(db, *, local=False):
             context_note = ui.label('').classes('text-sm')
         # Let the browser own the draft; never mirror an in-progress IME value.
         goal = ui.element('textarea').props(
-            'rows=4 maxlength=4000 aria-label="질문 입력" placeholder="질문을 입력하세요"'
+            'rows=4 aria-label="질문 입력" placeholder="질문을 입력하세요"'
         ).classes('ai-question-input w-full')
+        counter = ui.label(f'0 / {MAX_GOAL:,}자').props('aria-live=polite').classes('text-xs text-gray-500')
+        goal.on('input', js_handler="""event => {
+            const count = Array.from(event.currentTarget.value).length;
+            const label = document.getElementById(COUNTER_ID);
+            if (!label) return;
+            label.textContent = count.toLocaleString('ko-KR') + ' / ' +
+                (LIMIT).toLocaleString('ko-KR') + '자' + (count > LIMIT ? ' · 전송 한도 초과' : '');
+            label.classList.toggle('text-red-700', count > LIMIT);
+            label.classList.toggle('text-gray-500', count <= LIMIT);
+        }""".replace('COUNTER_ID', json.dumps(f'c{counter.id}')).replace('LIMIT', str(MAX_GOAL)))
         goal.on('compositionstart', js_handler="e => { e.currentTarget.dataset.composing = 'true'; }")
         goal.on('compositionend', js_handler="e => { delete e.currentTarget.dataset.composing; }")
         upload_input = ui.upload(label='이미지 첨부 · Ctrl+V · 1장, 최대 5 MiB', on_upload=upload,
