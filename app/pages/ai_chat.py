@@ -442,6 +442,22 @@ def render(db, *, local=False):
         ui.label('Enter 보내기 · Shift+Enter 줄바꿈').classes('text-xs text-gray-500')
         progress = ui.linear_progress(value=0, show_value=False).classes('w-full')
         progress.set_visibility(False)
+
+        # Match the document viewer controls without changing chat selection or paging.
+        def jump_button(icon, label, target, end):
+            button = ui.button(icon=icon).props(f'flat round aria-label="{label}"').tooltip(label)
+            button.on('click', js_handler=f"""() => {{
+                const node = document.getElementById('c{target.id}');
+                node?.scrollIntoView({{behavior: 'instant', block: '{'end' if end else 'start'}'}});
+            }}""")
+
+        thread_title.style('scroll-margin-top: 140px')
+        progress_anchor = ui.element('div').classes('w-full').style('scroll-margin-bottom: 24px')
+        with ui.column().classes('document-jump-widget gap-1').props(
+                'role="navigation" aria-label="대화 처음과 끝으로 이동"'):
+            jump_button('vertical_align_top', '대화 맨 위로 이동', thread_title, False)
+            ui.separator()
+            jump_button('vertical_align_bottom', '대화 맨 아래로 이동', progress_anchor, True)
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl gap-3'):
         ui.label('AI Chat 연결 설정').classes('text-lg font-bold')
         path_field = ui.input('pico-link.exe 전체 경로', value=settings.executable,
