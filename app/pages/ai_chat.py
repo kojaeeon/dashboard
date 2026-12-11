@@ -13,6 +13,7 @@ from app.ai_chat.archive import archive_dialog
 from app.ai_chat.history import History, PAGE
 from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, DIAGRAM_PREVIEW, render_answer
 from app.ai_chat.picker import search_dialog
+from app.ai_chat.roles import ROLE_CSS, question_preview
 
 
 def render(db, *, local=False):
@@ -32,7 +33,7 @@ def render(db, *, local=False):
     search_target = (None, None)
     draft_revision = 0
     picked_model = None
-    ui.add_css(ANSWER_CSS + """
+    ui.add_css(ANSWER_CSS + ROLE_CSS + """
         .ai-question-input { border: 1px solid #8b95a799; border-radius: .35rem;
             background: transparent; color: inherit; font: inherit; padding: .75rem;
             min-height: 7rem; resize: vertical; }
@@ -82,6 +83,7 @@ def render(db, *, local=False):
                     if not active.cancel_requested:
                         answer_raw = str(event['text'])
                         answer.set_content(render_answer(answer_raw))
+                        live_answer.set_visibility(True)
                         set_status('답변 완료')
                     terminal = True
                 elif kind == 'cancelled':
@@ -196,6 +198,35 @@ def render(db, *, local=False):
         finally:
             upload_input.reset()
 
+    def question_card(text, *, show_full=False, attachment_name=''):
+        with ui.column().classes('ai-role-card ai-role-question') as card:
+            ui.label('내 질문').classes('ai-role-badge')
+            if (preview_text := question_preview(text)) is not None:
+                ui.label(preview_text).classes('ai-role-text')
+                with ui.element('details').classes('ai-role-fold') as details:
+                    if show_full:
+                        details.props('open')
+                    with ui.element('summary'):
+                        ui.label(f'전체 질문 보기 · {len(text.splitlines()):,}줄')
+                    ui.label(text).classes('ai-role-text')
+            else:
+                ui.label(text).classes('ai-role-text')
+            if attachment_name:
+                ui.label(f'첨부: {attachment_name}').classes('ai-role-text text-sm')
+        return card
+
+    def answer_card(model, text='', *, copy_action):
+        with ui.column().classes('ai-role-card ai-role-answer') as card:
+            with ui.row().classes('ai-role-head'):
+                ui.label('AI 답변').classes('ai-role-badge')
+                model_label = ui.label(model).classes('ai-role-model flex-1')
+                copy_button = ui.button('답변 복사', icon='content_copy',
+                                        on_click=copy_action).props('flat dense')
+            block = ui.html(render_answer(text) if text else '', sanitize=True).classes('ai-md-answer w-full')
+            block.on('click', js_handler=COPY_CODE)
+            block.on('click', js_handler=DIAGRAM_PREVIEW)
+        return card, block, model_label, copy_button
+
     def show_history(*, jump=False):
         transcript.clear()
         target_element = None
@@ -203,19 +234,18 @@ def render(db, *, local=False):
             if visible and history.page(thread, visible[-1]['id'], 1):
                 ui.button('더 오래된 메시지', on_click=load_older).props('flat')
             for row in reversed(visible):
-                ui.label('나').classes('text-xs font-bold')
-                question = ui.label(row['question']).classes('whitespace-pre-wrap break-words w-full')
-                ui.label(f"AI · {row['model']}").classes('text-xs font-bold')
-                block = ui.html(render_answer(row['answer']), sanitize=True).classes('ai-md-answer w-full')
-                block.on('click', js_handler=COPY_CODE)
-                block.on('click', js_handler=DIAGRAM_PREVIEW)
-                if row['id'] == search_target[0]:
-                    target_element = question if search_target[1] == 'question' else block
-                    target_element.classes('outline outline-2 outline-blue-500 rounded p-2 scroll-mt-24')
+                matched = row['id'] == search_target[0]
+                match_question = matched and search_target[1] == 'question'
+                with ui.column().classes('ai-turn w-full'):
+                    question = question_card(row['question'], show_full=match_question)
+                    card, _, _, _ = answer_card(
+                        row['model'], row['answer'],
+                        copy_action=lambda _, value=row['answer']: ui.clipboard.write(value),
+                    )
+                if matched:
+                    target_element = question if match_question else card
+                    target_element.classes('outline outline-2 outline-blue-500 scroll-mt-24')
                     target_element.props('data-ai-search-target')
-                ui.button('답변 복사', icon='content_copy',
-                          on_click=lambda _, value=row['answer']: ui.clipboard.write(value)).props('flat dense')
-                ui.separator()
             if visible and history.newer(thread, visible[0]['id'], 1):
                 ui.button('더 최근 메시지', on_click=load_newer).props('flat')
         if jump and target_element is not None:
@@ -255,6 +285,7 @@ def render(db, *, local=False):
             clear()
             answer_raw = ''
             answer.set_content('')
+            live_answer.set_visibility(False)
             submitted.set_visibility(False)
             reply_copy.set_visibility(False)
             thread_title.set_text(history.title(thread) or '새 대화')
@@ -304,9 +335,11 @@ def render(db, *, local=False):
             set_status(str(exc))
             return
         describe_context((context, count))
-        sent_question.set_text(question)
-        sent_model.set_text(picked)
-        sent_file.set_text(f'첨부: {filename}' if img else '')
+        submitted.clear()
+        with submitted:
+            question_card(question, attachment_name=filename if img else '')
+        live_model.set_text(picked)
+        live_answer.set_visibility(False)
         submitted.set_visibility(True)
         answer_raw = ''
         answer.set_content('')
@@ -328,6 +361,7 @@ def render(db, *, local=False):
         visible = history.page(thread)
         show_history()
         submitted.set_visibility(False)
+        live_answer.set_visibility(False)
         answer.set_content('')
         draft_revision += 1
         reset_draft()
@@ -367,17 +401,13 @@ def render(db, *, local=False):
             model_name = ui.label('').classes('grow break-all')
         ui.label('외부 전송: OpenRouter / 선택한 모델').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
         thread_title = ui.label('새 대화').classes('font-bold')
-        transcript = ui.column().classes('w-full gap-2')
-        with ui.column().classes('w-full p-3 rounded bg-blue-50 text-blue-900 gap-1') as submitted:
-            sent_question = ui.label('').classes('whitespace-pre-wrap break-words w-full font-medium')
-            sent_file = ui.label('').classes('text-sm')
-            sent_model = ui.label('').classes('text-xs')
+        transcript = ui.column().classes('ai-chat-transcript w-full')
+        submitted = ui.column().classes('ai-turn w-full')
         submitted.set_visibility(False)
-        answer = ui.html('', sanitize=True).classes('ai-md-answer w-full')
-        answer.on('click', js_handler=COPY_CODE)
-        answer.on('click', js_handler=DIAGRAM_PREVIEW)
-        reply_copy = ui.button('답변 전체 복사', icon='content_copy',
-                               on_click=lambda: ui.clipboard.write(answer_raw)).props('flat')
+        live_answer, answer, live_model, reply_copy = answer_card(
+            '', copy_action=lambda: ui.clipboard.write(answer_raw),
+        )
+        live_answer.set_visibility(False)
         reply_copy.set_visibility(False)
         with ui.row().classes('w-full items-center gap-2'):
             include_history = ui.switch('이전 맥락 포함', value=True, on_change=lambda _: describe_context())
