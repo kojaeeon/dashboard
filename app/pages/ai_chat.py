@@ -147,12 +147,13 @@ def render(db, *, local=False):
             set_status('COM4 형식으로 포트를 지정하세요.')
             return
         settings.port, settings.executable = port, path_field.value.strip()
+        settings.java_path = java_field.value.strip() or 'java'
         settings.save(db)
         connection.set_text(f'{port} · 연결 확인 필요')
         dialog.close()
 
     async def load_ports():
-        await perform('list', draft=Settings(settings.port, path_field.value.strip()))
+        await perform('list', draft=Settings(settings.port, path_field.value.strip(), java_path=java_field.value.strip() or 'java'))
 
     async def refresh():
         await perform('ai-models')
@@ -490,8 +491,12 @@ def render(db, *, local=False):
             jump_button('vertical_align_bottom', '대화 맨 아래로 이동', progress_anchor, True)
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl gap-3'):
         ui.label('AI Chat 연결 설정').classes('text-lg font-bold')
-        path_field = ui.input('pico-link.exe 전체 경로', value=settings.executable,
+        path_field = ui.input('PicoLink EXE/JAR 전체 경로', value=settings.executable,
+                              on_change=lambda e: java_field.set_visibility(str(e.value or '').strip().lower().endswith('.jar')),
                               placeholder=r'기본: tools\pico-link\pico-link.exe').classes('w-full')
+        java_field = ui.input('Java 실행 경로', value=settings.java_path,
+                              placeholder='java 또는 java.exe 전체 경로').classes('w-full')
+        java_field.set_visibility(settings.executable.strip().lower().endswith('.jar'))
         with ui.row().classes('items-center'):
             port_field = ui.select([settings.port], value=settings.port, label='COM 포트', with_input=True,
                                    new_value_mode='add-unique').classes('min-w-36')
