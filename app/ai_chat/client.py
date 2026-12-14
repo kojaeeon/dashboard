@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shutil
 from datetime import datetime, timezone
 
 from app.ai_chat.history import MAX_CONTEXT
@@ -23,13 +24,14 @@ class Settings:
     port: str = 'COM4'
     executable: str = ''
     model: str = ''
+    java_path: str = 'java'
 
     @classmethod
     def load(cls, db):
         try:
             saved = json.loads(db.setting('ai_chat.settings', '{}'))
             return cls(**{key: value for key, value in saved.items()
-                          if key in ('port', 'executable', 'model') and isinstance(value, str)})
+                          if key in ('port', 'executable', 'model', 'java_path') and isinstance(value, str)})
         except (AttributeError, ValueError, TypeError):
             return cls()
 
@@ -37,27 +39,36 @@ class Settings:
         db.set_setting('ai_chat.settings', json.dumps(asdict(self), ensure_ascii=False))
 
     def tool(self):
-        executable = os.environ.get('KJA_PORTABLE_PICO_LINK') or self.executable
+        executable = self.executable or os.environ.get('KJA_PORTABLE_PICO_LINK')
         if executable:
             path = Path(executable)
-            if not path.is_absolute() or path.name.lower() != 'pico-link.exe':
-                raise ValueError('pico-link.exe의 전체 경로를 지정하세요.')
+            if not path.is_absolute() or path.suffix.lower() not in ('.exe', '.jar'):
+                raise ValueError('PicoLink EXE 또는 JAR의 전체 경로를 지정하세요.')
         else:
             path = workspace_root() / 'tools' / 'pico-link' / 'pico-link.exe'
         if os.name != 'nt':
             raise ValueError('COM 연결은 Pico가 꽂힌 Windows PC에서만 사용할 수 있어요.')
         if not path.is_file():
-            raise ValueError('pico-link.exe를 찾지 못했습니다. 연결 설정에서 경로를 지정하세요.')
+            raise ValueError('PicoLink 파일을 찾지 못했습니다. 연결 설정에서 경로를 지정하세요.')
         return str(path)
+
+    def launcher(self):
+        tool = self.tool()
+        if Path(tool).suffix.lower() == '.jar':
+            java = self.java_path.strip() or 'java'
+            if not shutil.which(java):
+                raise ValueError('Java 실행 파일을 찾지 못했습니다. java.exe 경로를 확인하세요.')
+            return [java, '-Dfile.encoding=UTF-8', '-jar', tool]
+        return [tool]
 
     def command(self, operation):
         if operation not in ('list', 'ai-check', 'ai-models', 'ai-ask', 'ai-ask-context'):
             raise ValueError('지원하지 않는 작업입니다.')
         if operation == 'list':
-            return [self.tool(), 'list']
+            return [*self.launcher(), 'list']
         if not PORT.fullmatch(self.port):
             raise ValueError('COM 포트를 다시 선택하세요.')
-        return [self.tool(), operation, '--port', self.port]
+        return [*self.launcher(), operation, '--port', self.port]
 
 
 def image_type(data):
@@ -143,7 +154,7 @@ class Link:
                 while raw := await asyncio.to_thread(proc.stdout.readline, MAX_EVENT + 1):
                     if len(raw) > MAX_EVENT:
                         raise ValueError('pico-link 응답이 너무 큽니다.')
-                    if command[1] == 'list':
+                    if command[-1] == 'list':
                         match = re.match(rb'^(COM[1-9][0-9]{0,3})(?:\s|$)', raw, re.I)
                         if match:
                             yield {'type': 'port', 'port': match[1].decode().upper()}
