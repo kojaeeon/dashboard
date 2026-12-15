@@ -77,7 +77,7 @@ class Database:
         with self.connect() as con:
             if item_id is None:
                 return con.execute('INSERT INTO documents(title,content) VALUES (?,?)', (title.strip(), content)).lastrowid
-            con.execute('UPDATE documents SET title=?,content=?,updated_at=CURRENT_TIMESTAMP WHERE id=?', (title.strip(), content, item_id))
+            con.execute("UPDATE documents SET title=?,content=?,updated_at=STRFTIME('%Y-%m-%d %H:%M:%f','now') WHERE id=?", (title.strip(), content, item_id))
             return item_id
 
     def save_work(self, title, status='todo', notes='', item_id=None):

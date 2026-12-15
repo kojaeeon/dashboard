@@ -16,6 +16,10 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def is_local_tool_cache(path):
+    return Path(path).resolve().is_relative_to((data_root() / 'local-tools').resolve())
+
+
 def resolve_from(base, value):
     return (Path(base) / Path(value).expanduser()).resolve()
 
@@ -85,7 +89,7 @@ def build_plan(manifest, base, operation='backup', scope=None, categories=None):
                       (data_root() / 'deployments').resolve()]
 
     def allowed(path):
-        if not path.is_relative_to(project):
+        if not path.is_relative_to(project) or is_local_tool_cache(path):
             return False
         relative = path.relative_to(project).as_posix()
         return not matches(relative, manifest.project.exclude) and not any(path.is_relative_to(p) for p in excluded_roots)

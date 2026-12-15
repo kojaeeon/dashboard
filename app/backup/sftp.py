@@ -12,7 +12,7 @@ import paramiko
 
 from app.backup.executor import KST
 from app.runtime import data_root
-from app.backup.planner import PlanFile, checked_child, digest, resolve_from
+from app.backup.planner import PlanFile, checked_child, digest, is_local_tool_cache, resolve_from
 from app.testing.report_store import write_report
 
 
@@ -35,7 +35,7 @@ def build_copy_plan(manifest, base):
     targets = set()
     for mapping in mappings:
         source = checked_child(project, mapping.source)
-        if not source.is_file():
+        if not source.is_file() or is_local_tool_cache(source):
             raise ValueError(f'전송할 파일이 없습니다: {mapping.source}')
         target = mapping.target
         path = PurePosixPath(target)
@@ -101,7 +101,7 @@ def execute_copy(plan, *, output_root=None, progress=None):
                 for file, current in zip(plan.files, report['files']):
                     current['status'] = 'running'
                     # Verify the opened file before writing anything to the server.
-                    if not file.source.resolve().is_relative_to(plan.project):
+                    if not file.source.resolve().is_relative_to(plan.project) or is_local_tool_cache(file.source):
                         raise ValueError(f'프로젝트 밖으로 변경된 경로입니다: {file.relative}')
                     with file.source.open('rb') as stream:
                         if hashlib.file_digest(stream, 'sha256').hexdigest() != file.sha256:

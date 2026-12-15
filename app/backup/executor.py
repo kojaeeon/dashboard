@@ -7,6 +7,7 @@ from uuid import uuid4
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from app.runtime import data_root
+from app.backup.planner import is_local_tool_cache
 from app.testing.report_store import write_report
 
 KST = timezone(timedelta(hours=9))
@@ -26,7 +27,7 @@ def package_sources(plan):
             created = True
             unique = {file.relative: file for file in plan.files}
             for relative, file in unique.items():
-                if not file.source.resolve().is_relative_to(plan.project):
+                if not file.source.resolve().is_relative_to(plan.project) or is_local_tool_cache(file.source):
                     raise ValueError(f'프로젝트 밖으로 변경된 경로입니다: {relative}')
                 hasher = hashlib.sha256()
                 info = ZipInfo.from_file(file.source, arcname=relative, strict_timestamps=False)

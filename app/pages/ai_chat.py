@@ -11,6 +11,7 @@ from app.ai_chat.client import (Link, MAX_GOAL, MAX_IMAGE, PORT, Settings, image
                                 request_bytes, save_catalog)
 from app.ai_chat.archive import archive_dialog
 from app.ai_chat.history import History, PAGE
+from app.ai_chat.local_tools_ui import tools_panel
 from app.ai_chat.markdown import ANSWER_CSS, COPY_CODE, DIAGRAM_PREVIEW, render_answer
 from app.ai_chat.picker import search_dialog
 from app.ai_chat.roles import ROLE_CSS, question_preview
@@ -321,6 +322,14 @@ def render(db, *, local=False):
             'if (box) { box.value = ""; delete box.dataset.composing; box.dispatchEvent(new Event("input")); } }'
         )
 
+    async def launch_local(event):
+        if active is not None or not isinstance(event.args, str):
+            return
+        command = event.args.partition(' ')[0]
+        if command in ('/문서찾기', '/docs', '/crud'):
+            reset_draft()
+            await open_tools(event.args)
+
     async def ask(event):
         nonlocal answer_raw, thread, visible, draft_revision
         if active:
@@ -328,6 +337,9 @@ def render(db, *, local=False):
         try:
             if not isinstance(event.args, str) or not event.args.strip():
                 set_status('질문을 입력하세요.')
+                return
+            if event.args.partition(' ')[0] in ('/문서찾기', '/docs', '/crud'):
+                await launch_local(event)
                 return
             question, picked = event.args.strip(), picked_model or ''
             context, count = history.context(thread) if include_history.value else (b'', 0)
@@ -400,7 +412,7 @@ def render(db, *, local=False):
             model_button = ui.button('모델 선택', icon='search',
                                      on_click=lambda: open_models()).props('outline')
             model_name = ui.label('').classes('grow break-all')
-        ui.label('외부 전송: OpenRouter / 선택한 모델').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
+        ui.label('AI 질문: OpenRouter / 선택한 모델 · 로컬 도구는 외부 전송 안 함').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
         thread_title = ui.label('새 대화').classes('font-bold')
         transcript = ui.column().classes('ai-chat-transcript w-full')
         submitted = ui.column().classes('ai-turn w-full')
@@ -414,6 +426,10 @@ def render(db, *, local=False):
             include_history = ui.switch('이전 맥락 포함', value=True, on_change=lambda _: describe_context())
             context_note = ui.label('').classes('text-sm')
         # Let the browser own the draft; never mirror an in-progress IME value.
+        async def open_tool_menu():
+            await open_tools('/crud')
+        ui.button('로컬 도구', icon='build', on_click=open_tool_menu).props('outline dense')
+        open_tools = tools_panel(db)
         goal = ui.element('textarea').props(
             'rows=4 aria-label="질문 입력" placeholder="질문을 입력하세요"'
         ).classes('ai-question-input w-full')
@@ -462,15 +478,20 @@ def render(db, *, local=False):
                 const box = document.getElementById(GOAL_ID);
                 if (box && !box.readOnly && !box.dataset.composing) emit(box.value);
             }""".replace('GOAL_ID', json.dumps(f'c{goal.id}')))
-        goal.on('keydown', js_handler="""event => {
+        goal.on('keydown', launch_local, js_handler="""event => {
             if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey ||
                 event.metaKey || event.isComposing || event.keyCode === 229 ||
                 event.currentTarget.dataset.composing) return;
             event.preventDefault();
             if (event.repeat || event.currentTarget.readOnly) return;
+            const draft = event.currentTarget.value;
+            if (['/문서찾기', '/docs', '/crud'].includes(draft.split(' ')[0])) {
+                emit(draft);
+                return;
+            }
             document.getElementById(SEND_ID)?.click();
         }""".replace('SEND_ID', json.dumps(f'c{send_button.id}')))
-        ui.label('Enter 보내기 · Shift+Enter 줄바꿈').classes('text-xs text-gray-500')
+        ui.label('Enter 보내기 · Shift+Enter 줄바꿈 · /문서찾기 · /crud').classes('text-xs text-gray-500')
         progress = ui.linear_progress(value=0, show_value=False).classes('w-full')
         progress.set_visibility(False)
 
