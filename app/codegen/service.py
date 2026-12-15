@@ -19,6 +19,7 @@ class GenerationRequest:
     service_korean_name: str
     package_path: str
     targets: tuple[str, ...] = TARGETS
+    program_name: str = ""
 
     def validate(self):
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?', self.table_name):
@@ -29,6 +30,8 @@ class GenerationRequest:
             raise ValueError('서비스 한글명을 입력하세요.')
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*', self.package_path):
             raise ValueError('패키지 경로는 com.example.service 형식으로 입력하세요.')
+        if self.program_name and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', self.program_name):
+            raise ValueError('화면 파일명은 영문, 숫자, 밑줄로 입력하세요.')
         if not self.targets or len(set(self.targets)) != len(self.targets) or any(t not in TARGETS for t in self.targets):
             raise ValueError('생성 대상을 하나 이상 선택하세요.')
 

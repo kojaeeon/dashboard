@@ -10,3 +10,6 @@ data/
 .openidea/
 .playwright-cli/
 dist/
+
+# Company Code Gen templates are local input, never tracked.
+/app/docs/template/code/

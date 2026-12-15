@@ -82,10 +82,19 @@ def read_work_item(content: str) -> dict[str, str]:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f'workItem.{source}에 문자열 값을 입력하세요.')
         result[target] = value.strip()
+    program = item.get('pgmNm')
+    if program is not None:
+        if not isinstance(program, str):
+            raise ValueError('workItem.pgmNm에 문자열 화면 파일명을 입력하세요.')
+        if program.strip():
+            result['program_name'] = program.strip()
     return result
 
 
 def work_item_yaml(values: dict[str, str]) -> str:
     # Show only generation inputs, not unrelated deploy/connection metadata.
-    return yaml.safe_dump({'workItem': {key: values[value] for key, value in FIELD_MAP.items()}},
+    item = {key: values[value] for key, value in FIELD_MAP.items()}
+    if values.get('program_name'):
+        item['pgmNm'] = values['program_name']
+    return yaml.safe_dump({'workItem': item},
                           allow_unicode=True, sort_keys=False)

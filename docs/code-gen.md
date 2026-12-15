@@ -65,3 +65,27 @@ python -m app.main
 ```
 
 서버가 `reload=False`로 실행되므로 수정 후 재시작해야 합니다.
+
+## 업무용 로컬 템플릿 모드
+
+로컬 프로젝트의 `app/docs/template/code/`에 `vo.java.j2`, `templateDao.xml.j2`,
+`ctl.java.j2`를 둡니다. 이 디렉터리는 Git에 포함하지 않습니다. 다른 위치는
+로컬 `.env`의 `DASHBOARD_CODEGEN_TEMPLATE_DIR`로 지정하세요. 포터블은
+`config.toml`의 `workspace_dir`를 기준으로 폴더와 `.env`를 읽습니다.
+
+DB2 연결은 코드젠 전용 `DASHBOARD_CODEGEN_DB2_CONNECT` (module:함수)를
+우선 사용하고, 없으면 쿼리조회와 같은 `DASHBOARD_DB2_CONNECT`를 사용합니다.
+코드젠은 컬럼/기본키 메타데이터만 조회하고 생성한 SQL은 실행하지 않습니다.
+테이블에 스키마가 없으면 DB 연결의 CURRENT SCHEMA를 사용합니다.
+
+기존 MD 입력에 `workItem.pgmNm`을 화면 파일명으로 추가할 수 있습니다.
+Controller 선택 시에만 필수이며, 서비스명 대신 추정하지 않습니다.
+Jinja 템플릿은 `info.pgmNm`, `info.service_name`, `info.service_korean_name`,
+`info.package_path`, `info.table_name`, `columns`를 사용할 수 있습니다.
+Mapper에는 `maps.select_sql`, `maps.insert_sql`, `maps.update_sql`,
+`maps.delete_sql`도 전달합니다.
+
+로컬 모드의 생성 대상은 VO, Mapper XML, Controller입니다.
+Mapper는 PK 없는 테이블 또는 수정 대상 컬럼이 없는 테이블에서 생성하지 않습니다.
+생성물은 미리보기에서 확인하고 ZIP으로 내려받습니다. 실제 업무 폴더는 덮어쓰지 않습니다.
+로컬 폴더와 별도 템플릿 설정이 모두 없으면 샘플 모드를 유지합니다.

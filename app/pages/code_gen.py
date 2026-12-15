@@ -6,13 +6,15 @@ from nicegui import run, ui
 from app.codegen.service import (
     CodeGenerator, GeneratedFile, GenerationRequest, PreviewGenerator, TARGETS, build_zip,
 )
+from app.codegen.local import LOCAL_TARGETS, LocalGenerator, configured_generator
 from app.common.database import Database
 from app.codegen.frontmatter import markdown_sources, read_work_item, saved_markdown_source, work_item_yaml
 from app.common.document_tree import DocumentPicker
 
 
 def render(db: Database, generator: CodeGenerator | None = None):
-    provider = generator if generator is not None else PreviewGenerator()
+    provider = generator if generator is not None else configured_generator() or PreviewGenerator()
+    local = isinstance(provider, LocalGenerator)
     files: list[GeneratedFile] = []
     selected_path = ''
     archive_name = 'code_gen.zip'
@@ -67,6 +69,7 @@ def render(db: Database, generator: CodeGenerator | None = None):
             service_korean_name=(korean_name.value or '').strip(),
             package_path=(package_path.value or '').strip(),
             targets=tuple(target for target, check in target_checks.items() if check.value),
+            program_name=(program_name.value or "").strip().removesuffix(".xfdl").removesuffix(".XFDL"),
         )
         generate_button.disable()
         download_button.disable()
@@ -135,10 +138,11 @@ def render(db: Database, generator: CodeGenerator | None = None):
         service_name.set_value(values['service_name'])
         korean_name.set_value(values['service_korean_name'])
         package_path.set_value(values['package_path'])
+        program_name.set_value(values.get('program_name', ''))
         invalidate()
         md_location.set_text(source.location)
         md_yaml.set_content(work_item_yaml(values))
-        md_status.set_text('생성 정보 4개를 자동 입력했습니다. 입력값은 직접 수정할 수 있습니다.')
+        md_status.set_text(f'생성 정보 {len(values)}개를 자동 입력했습니다. 입력값은 직접 수정할 수 있습니다.')
 
     async def reload_markdown():
         refresh_md.disable()
@@ -178,13 +182,14 @@ def render(db: Database, generator: CodeGenerator | None = None):
                 service_name = ui.input('서비스명 *', placeholder='CraInspection', on_change=invalidate).props('outlined').classes('w-full')
                 korean_name = ui.input('서비스 한글명 *', placeholder='CRA 정기점검', on_change=invalidate).props('outlined').classes('w-full')
                 package_path = ui.input('패키지 경로 *', placeholder='com.kaml.cra.inspection', on_change=invalidate).props('outlined').classes('w-full')
-                ui.label('템플릿 세트 · Spring + MyBatis').classes('text-sm')
+                program_name = ui.input('화면 파일명 (pgmNm)', on_change=invalidate).props('outlined').classes('w-full')
+                ui.label('템플릿 세트 · 로컬 Jinja2' if local else '템플릿 세트 · Spring + MyBatis').classes('text-sm')
                 ui.label('생성 대상').classes('font-semibold')
                 with ui.row().classes('gap-2 flex-wrap'):
                     target_checks = {target: ui.checkbox('Mapper XML' if target == 'Mapper' else target,
-                                                        value=True, on_change=invalidate) for target in TARGETS}
+                                                        value=True, on_change=invalidate) for target in (LOCAL_TARGETS if local else TARGETS)}
                 generate_button = ui.button('코드 미리보기', icon='code', on_click=generate).classes('w-full').mark('code-gen-preview')
-                ui.label('현재는 Jinja2 샘플 템플릿으로 표시합니다.').classes('text-xs text-gray-500')
+                ui.label('로컬 템플릿과 DB2 메타데이터를 사용합니다.' if local else '현재는 Jinja2 샘플 템플릿으로 표시합니다.').classes('text-xs text-gray-500')
         with ui.column().classes('w-full lg:w-3/5 min-w-0 gap-5'):
             with ui.card().classes('w-full'):
                 with ui.row().classes('w-full items-center justify-between gap-2'):
@@ -200,7 +205,7 @@ def render(db: Database, generator: CodeGenerator | None = None):
                 status = ui.label('미리보기 실행 전').classes('text-sm text-gray-500')
 
     # Bind after construction: changes at initialization must not reference later controls.
-    for control in (table_name, service_name, korean_name, package_path, *target_checks.values()):
+    for control in (table_name, service_name, korean_name, package_path, program_name, *target_checks.values()):
         control.bind_enabled_from(generate_button, 'enabled')
     document_picker.button.bind_enabled_from(generate_button, 'enabled')
     md_select.bind_enabled_from(generate_button, 'enabled')
