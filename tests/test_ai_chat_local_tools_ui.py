@@ -63,6 +63,15 @@ async def test_sqlite_catalog_ui_and_offline_cache(user, tmp_path, monkeypatch):
     table.set_value(0)
     user.find(kind=ui.button, content='메타 조회').click()
     await user.should_see('PK: STORE, ID')
+    await user.should_see(kind=ui.button, content='컬럼명 복사')
+    await user.should_see(kind=ui.button, content='표 복사')
+    await user.should_see(kind=ui.button, content='CSV 내보내기')
+    await user.should_see(kind=ui.button, content='Markdown 내보내기')
+    grid = next(iter(user.find(kind=ui.table).elements))
+    assert len(grid.rows) == 3 and grid.rows[0]['required'] == 'Y'
+    filter_box = next(iter(user.find(kind=ui.input, content='컬럼명·설명 필터').elements))
+    filter_box.set_value('stat')
+    assert [row['name'] for row in grid.rows] == ['STATUS']
     assert any('WHERE "STORE" = ? AND "ID" = ?' in e.content for e in user.find(kind=ui.code).elements)
     os.rename(source, source.with_suffix('.gone'))
     user.find(kind=ui.switch, content='저장본만').click()

@@ -1,8 +1,10 @@
 from contextlib import closing
+import json
 import sqlite3
 
 import pytest
 
+from app.ai_chat.catalog_export import as_text, rows
 from app.ai_chat.local_catalog import Catalog, CatalogError, Db2Source, SQLiteSource, TableRef, crud
 
 
@@ -78,10 +80,10 @@ class TraceConnection:
         if 'FROM SYSCAT.COLUMNS' not in sql:
             return [('PRODUCT ', 'ORDERS ')]
         return [
-            ('CODE', 'VARCHAR', 'N', None, '', 'N', 2, '', 30, 0),
-            ('STORE', 'INTEGER', 'N', None, '', 'N', 1, '', 4, 0),
-            ('AMOUNT', 'DECIMAL', 'N', '0', '', 'N', 0, '', 10, 2),
-            ('SYS_READ_ONLY', 'TIMESTAMP', 'N', None, 'A', 'N', 0, 'S', 10, 6),
+            ('CODE', 'VARCHAR', 'N', None, '', 'N', 2, '', 120, 0, '주문 코드', 30, 'CODEUNITS32', '주문 목록'),
+            ('STORE', 'INTEGER', 'N', None, '', 'N', 1, '', 4, 0, '영업점', None, None, '주문 목록'),
+            ('AMOUNT', 'DECIMAL', 'N', '0', '', 'N', 0, '', 10, 2, '=HYPERLINK("x") | <test>', None, None, '주문 목록'),
+            ('SYS_READ_ONLY', 'TIMESTAMP', 'N', None, 'A', 'N', 0, 'S', 10, 6, None, None, None, '주문 목록'),
         ]
 
 
@@ -92,6 +94,18 @@ def test_db2_queries_only_catalog_and_bind_values(tmp_path):
     ref = TableRef('PRODUCT', 'ORDERS')
     assert cache.search(source, '_%junk', 'PRODUCT') == [ref]
     snapshot = cache.load(source, ref)
+    assert snapshot.remarks == '주문 목록'
+    assert snapshot.columns[0].remarks == '주문 코드'
+    assert snapshot.columns[0].type == 'VARCHAR(30)'
+    assert rows(snapshot)[0]['length'] == 120
+    assert rows(snapshot)[0]['units'] == '30 CODEUNITS32'
+    assert rows(snapshot)[2]['scale'] == 2
+    assert rows(snapshot)[0]['key'] == 2
+    assert len(rows(snapshot)) == 3
+    assert '주문 코드' in as_text(snapshot, 'csv')
+    assert "'=HYPERLINK(" in as_text(snapshot, 'tsv')
+    assert '&#124; &lt;test&gt;' in as_text(snapshot, 'md')
+    assert cache.load(source, ref, cached_only=True).remarks == '주문 목록'
     assert snapshot.columns[2].type == 'DECIMAL(10,2)'
     assert crud(snapshot)['UPDATE'].bindings == ('AMOUNT', 'STORE', 'CODE')
     assert crud(snapshot)['SELECT'].sql.endswith('FETCH FIRST 100 ROWS ONLY;')
@@ -101,3 +115,21 @@ def test_db2_queries_only_catalog_and_bind_values(tmp_path):
     assert all(sql.strip().startswith('SELECT') and 'SYSCAT.' in sql for sql, _ in statements)
     assert cache.search(Db2Source(lambda: None, key='unrelated'), cached_only=True) == []
 
+
+def test_legacy_cache_is_readable_offline_and_upgrades_online(tmp_path):
+    trace = []
+    source = Db2Source(lambda: TraceConnection(trace))
+    path = tmp_path / 'cache.sqlite'
+    cache = Catalog(path)
+    ref = TableRef('PRODUCT', 'ORDERS')
+    cache.load(source, ref)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute('UPDATE catalog_snapshot SET columns_json=?', (json.dumps([
+            dict(name='CODE', type='VARCHAR(30)', nullable=False, default=None),
+        ]),))
+    old = cache.load(source, ref, cached_only=True)
+    assert old.cached and not old.details_loaded
+    assert len(trace) == 1
+    assert old.columns[0].name == 'CODE'
+    new = cache.load(source, ref)
+    assert new.details_loaded and not new.cached and new.remarks == '주문 목록'

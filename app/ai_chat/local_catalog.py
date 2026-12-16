@@ -27,6 +27,11 @@ class Column:
     default: str | None
     generated: bool = False
     pk_order: int = 0
+    remarks: str = ''
+    length: int | None = None
+    scale: int | None = None
+    string_length: int | None = None
+    string_unit: str = ''
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,8 @@ class Snapshot:
     dialect: str
     cached: bool = False
     warning: str | None = None
+    remarks: str = ''
+    details_loaded: bool = True
 
 
 @dataclass(frozen=True)
@@ -116,7 +123,8 @@ WHERE TYPE = 'T' AND UPPER(TABNAME) LIKE UPPER(?) ESCAPE '!'
 """
 _DB2_COLUMNS = """
 SELECT C.COLNAME, C.TYPENAME, C.NULLS, C."DEFAULT", C.GENERATED, C.IDENTITY,
-       COALESCE(P.COLSEQ, 0), C.HIDDEN, C."LENGTH", C."SCALE"
+       COALESCE(P.COLSEQ, 0), C.HIDDEN, C."LENGTH", C."SCALE",
+       C.REMARKS, C.STRINGUNITSLENGTH, C.TYPESTRINGUNITS, B.REMARKS
 FROM SYSCAT.COLUMNS C
 JOIN SYSCAT.TABLES B ON B.TABSCHEMA = C.TABSCHEMA AND B.TABNAME = C.TABNAME
 LEFT JOIN (
@@ -157,16 +165,26 @@ class Db2Source:
             return [TableRef(str(a).rstrip(), str(b).rstrip()) for a, b in cur.fetchall()]
 
     def columns(self, ref):
+        return self.metadata(ref)[0]
+
+    def metadata(self, ref):
         with closing(self._factory()) as conn, closing(conn.cursor()) as cur:
             cur.execute(_DB2_COLUMNS, (ref.schema, ref.name))
-            return tuple(
-                Column(str(name), _db2_type(kind, length, scale), nulls == 'Y',
-                       None if default is None else str(default),
-                       identity == 'Y' or str(generated or '').strip() in {'A', 'D'},
-                       int(pk or 0))
-                for name, kind, nulls, default, generated, identity, pk, hidden, length, scale in cur.fetchall()
-                if str(hidden or '').strip() not in {'S', 'I'} or int(pk or 0) > 0
+            rows = cur.fetchall()
+        columns = tuple(
+            Column(
+                str(name), _db2_type(kind, string_length if string_length is not None else length, scale),
+                nulls == 'Y', None if default is None else str(default),
+                identity == 'Y' or str(generated or '').strip() in {'A', 'D'}, int(pk or 0),
+                str(remarks or '').strip(), length,
+                scale if str(kind).strip() in {'DECIMAL', 'NUMERIC', 'TIMESTAMP'} else None,
+                string_length, str(string_unit or '').strip(),
             )
+            for (name, kind, nulls, default, generated, identity, pk, hidden,
+                 length, scale, remarks, string_length, string_unit, _) in rows
+            if str(hidden or '').strip() not in {'S', 'I'} or int(pk or 0) > 0
+        )
+        return columns, str(rows[0][-1] or '').strip() if rows else ''
 
 
 class Catalog:
@@ -215,17 +233,25 @@ class Catalog:
 
             def cached(warning=None):
                 stamp, data = row
-                return Snapshot(ref, tuple(Column(**col) for col in json.loads(data)),
-                                stamp, source.dialect, True, warning)
+                saved = json.loads(data)
+                legacy = isinstance(saved, list)
+                return Snapshot(
+                    ref, tuple(Column(**col) for col in (saved if legacy else saved['columns'])),
+                    stamp, source.dialect, True, warning, '' if legacy else saved.get('remarks', ''),
+                    not legacy or source.dialect != 'db2',
+                )
 
             if cached_only:
                 if row:
                     return cached()
                 raise CatalogError('선택한 테이블의 메타 저장본이 없습니다.')
             if row and not refresh:
-                return cached()
+                previous = cached()
+                if previous.details_loaded:
+                    return previous
             try:
-                columns = source.columns(ref)
+                metadata = getattr(source, 'metadata', None)
+                columns, remarks = metadata(ref) if metadata else (source.columns(ref), '')
             except Exception as exc:
                 msg = 'DB 메타 조회에 실패했습니다. 연결과 메타 조회 권한을 확인하세요.'
                 if row:
@@ -245,8 +271,10 @@ class Catalog:
                     INSERT INTO catalog_snapshot VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT (source, dialect, schema_name, table_name)
                     DO UPDATE SET synced_at=excluded.synced_at, columns_json=excluded.columns_json
-                """, (*key, stamp, json.dumps([asdict(col) for col in columns], ensure_ascii=False)))
-            return Snapshot(ref, columns, stamp, source.dialect)
+                """, (*key, stamp, json.dumps({
+                        'columns': [asdict(col) for col in columns], 'remarks': remarks,
+                    }, ensure_ascii=False)))
+            return Snapshot(ref, columns, stamp, source.dialect, remarks=remarks)
 
 
 def _quote(value):
@@ -295,4 +323,3 @@ def crud(snapshot, include_defaults=False):
         examples['DELETE'] = Example(f'DELETE FROM {qtable}\nWHERE {where};', key_names)
         examples['DELETE CHECK'] = Example(f'{read}\nWHERE {where};', key_names)
     return examples
-

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from nicegui import ui
 
+from app.ai_chat import catalog_export
 from app.ai_chat.local_catalog import Catalog, CatalogError, Db2Source, SQLiteSource, crud
 from app.common.db2_query import FACTORY_ENV, _connect
 from app.runtime import data_root, workspace_root
@@ -60,6 +61,46 @@ def _sources():
         path = Path(sqlite_path).expanduser()
         result['SQLite'] = SQLiteSource(path if path.is_absolute() else workspace_root() / path)
     return result
+
+
+def _metadata_grid(snapshot):
+    ui.label(f'{snapshot.table.schema}.{snapshot.table.name}').classes('text-lg font-bold')
+    if snapshot.remarks:
+        ui.label(snapshot.remarks).classes('text-sm break-words whitespace-pre-wrap')
+    if not snapshot.details_loaded:
+        ui.label('이전 형식의 저장본입니다. 새로고침하면 설명과 길이 정보를 읽어와요.').classes('text-sm text-orange-700')
+    with ui.row().classes('w-full items-center gap-2'):
+        query = ui.input('컬럼명·설명 필터').props('dense clearable').classes('grow min-w-40')
+        _copy_button('컬럼명 복사', ', '.join(col.name for col in snapshot.columns), 'outline dense')
+        _copy_button('표 복사', catalog_export.as_text(snapshot, 'tsv'), 'outline dense')
+
+        def download(format):
+            encoding = 'utf-8-sig' if format == 'csv' else 'utf-8'
+            media_type = 'text/csv' if format == 'csv' else 'text/markdown'
+            ui.download.content(catalog_export.as_text(snapshot, format).encode(encoding),
+                                catalog_export.filename(snapshot, format), media_type)
+
+        ui.button('CSV 내보내기', icon='download', on_click=lambda: download('csv')).props('outline dense')
+        ui.button('Markdown 내보내기', icon='download', on_click=lambda: download('md')).props('outline dense')
+    ui.label('복사·내보내기는 필터와 관계없이 모든 컬럼을 포함해요.').classes('text-xs text-gray-500')
+    definitions = [
+        {'name': key, 'field': key, 'label': label, 'sortable': True,
+         'align': 'right' if key in {'position', 'length', 'scale', 'key'} else 'left',
+         'style': 'white-space: normal; min-width: 12rem; overflow-wrap: anywhere;' if key in {'remarks', 'default'} else ''}
+        for key, label in catalog_export.FIELDS
+    ]
+    source_rows = catalog_export.rows(snapshot)
+    grid = ui.table(columns=definitions, rows=source_rows, row_key='position', pagination=25).props(
+        'dense flat bordered separator=horizontal rows-per-page-options="[25,50,100]"'
+    ).classes('w-full')
+
+    def filter_changed(event):
+        term = str(event.value or '').strip().casefold()
+        grid.rows = [row for row in source_rows if term in row['name'].casefold() or term in row['remarks'].casefold()]
+        grid.pagination = {**grid.pagination, 'page': 1}
+        grid.update()
+
+    query.on_value_change(filter_changed)
 
 
 def catalog_card():
@@ -171,16 +212,8 @@ def catalog_card():
             if getattr(snapshot, 'warning', None):
                 ui.label(snapshot.warning).classes('text-sm text-orange-700')
             ui.label(f'컬럼 {len(columns)}개 · PK: ' + (', '.join(c.name for c in keys) or '없음')).classes('font-semibold')
-            with ui.expansion('컬럼 정보'):
-                for column in columns:
-                    badge = []
-                    if column.pk_order:
-                        badge.append(f'PK {column.pk_order}')
-                    if column.generated:
-                        badge.append('자동 생성')
-                    if column.default is not None:
-                        badge.append('기본값 있음')
-                    ui.label(' · '.join([column.name, column.type, 'NULL 허용' if column.nullable else 'NOT NULL', *badge]))
+            _metadata_grid(snapshot)
+            ui.label('CRUD SQL 예시').classes('font-semibold mt-2')
             with ui.tabs().classes('w-full') as tabs:
                 select_tab = ui.tab('SELECT')
                 insert_tab = ui.tab('INSERT')
@@ -468,4 +501,3 @@ def tools_panel(db):
 
     tabs.on_value_change(changed)
     return launch
-
