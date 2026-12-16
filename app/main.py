@@ -36,6 +36,10 @@ def index():
         on_app_theme=lambda e: handlers['app_theme'](e) if handlers else None,
         on_mermaid_theme=lambda e: handlers['mermaid_theme'](e) if handlers else None,
     )
+    request = ui.context.client.request
+    local = (os.getenv('DASHBOARD_HOST', '127.0.0.1') in ('127.0.0.1', '::1', 'localhost')
+             and request and request.client and request.client.host in ('127.0.0.1', '::1')
+             and request.url.hostname in ('127.0.0.1', '::1', 'localhost'))
     with ui.tab_panels(tabs, value=md_tab).classes('w-full bg-transparent'):
         with ui.tab_panel(md_tab).classes('p-0'):
             handlers.update(markdown.render(db))
@@ -50,16 +54,12 @@ def index():
         with ui.tab_panel(backup_tab).classes('p-0'):
             backup.render(db)
         with ui.tab_panel(code_gen_tab).classes('p-0'):
-            code_gen.render(db)
+            code_gen.render(db, local_tools=bool(local))
         with ui.tab_panel(query_tab).classes('p-0'):
             query.render(db)
         with ui.tab_panel(mind_map_tab).classes('p-0'):
             mind_map.render(db)
         with ui.tab_panel(ai_tab).classes('p-0'):
-            request = ui.context.client.request
-            local = (os.getenv('DASHBOARD_HOST', '127.0.0.1') in ('127.0.0.1', '::1', 'localhost')
-                     and request and request.client and request.client.host in ('127.0.0.1', '::1')
-                     and request.url.hostname in ('127.0.0.1', '::1', 'localhost'))
             ai_chat.render(db, local=bool(local))
 
 

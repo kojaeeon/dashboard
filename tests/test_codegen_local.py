@@ -103,8 +103,20 @@ async def test_ui_uses_local_generator_and_frontmatter(user, tmp_path, templates
     from app.common.database import Database
     from app.pages.code_gen import render
 
-    conn = DB()
-    generator = LocalGenerator(templates, lambda: conn)
+    from app.ai_chat.local_catalog import Catalog, Column, Db2Source, Snapshot, TableRef
+
+    def offline():
+        pytest.fail('saved Code Gen selection must never open a DB connection')
+
+    generator = LocalGenerator(templates, offline)
+    monkeypatch.setenv('KJA_PORTABLE_DATA', str(tmp_path))
+    source = Db2Source(offline)
+    columns = (Column('ID', 'BIGINT', False, None, pk_order=1),
+               Column('NAME', 'VARCHAR(100)', True, None),
+               Column('REMARK', 'VARCHAR(250)', True, None, remarks='항목 이름'))
+    Catalog(tmp_path / 'local-tools' / 'catalog.sqlite3').save_explicit(
+        source, Snapshot(TableRef('DEMO', 'ITEMS'), columns, '2026-12-16T02:00:00+00:00',
+                         'db2', catalog_name='DEMO_DB'), '시험 DB')
     monkeypatch.setattr('app.pages.code_gen.configured_generator', lambda: generator)
     db = Database(str(tmp_path / 'dashboard.db'))
     db.save_document('로컬 템플릿 시험', '''---
@@ -125,10 +137,27 @@ workItem:
     user.find(kind=ui.button, content='SQLite 저장 문서').click()
     user.find(kind=ui.button, content='로컬 템플릿 시험').click()
     await user.should_see('생성 정보 5개를 자동 입력했습니다.')
+    user.find(kind=ui.button, content='조회').click()
+    await user.should_see('1개 · 최대 50개 표시')
+    selection = next(iter(user.find(kind=ui.select, content='② 테이블 선택').elements))
+    selection.set_value(0)
+    await user.should_see('업무 DB에 연결하지 않음')
+    user.find(kind=ui.button, content='메타 보기').click()
+    await user.should_see('테이블 메타')
+    user.find(marker='table-metadata-close').click()
     user.find(marker='code-gen-preview').click()
     await user.should_see('3개 파일')
     await user.should_see('Screen_01Ctl.java')
-    assert conn.args == ('DEMO', 'ITEMS')
+    user.find(kind=ui.button, content='공통 VO 추가').click()
+    inputs = {e.label: e for e in user.find(kind=ui.input).elements}
+    inputs['클래스명'].set_value('PageVo')
+    manual = next(iter(user.find(kind=ui.textarea, content='직접 추가할 필드').elements))
+    manual.set_value('pageNumber: Integer')
+    user.find(kind=ui.button, content='목록에 추가').click()
+    await user.should_see('example.item.common.vo.PageVo')
+    user.find(marker='code-gen-preview').click()
+    await user.should_see('4개 파일')
+    await user.should_see('PageVo.java')
 
 
 def test_malformed_mapper_xml_is_not_exported(templates):

@@ -16,7 +16,7 @@ from app.common.db2_query import FACTORY_ENV, _connect
 from app.runtime import data_root, workspace_root
 
 
-def _copy_button(label, content, props='outline'):
+def copy_button(label, content, props='outline'):
     button = ui.button(label, icon='content_copy').props(props)
     script = """
         async () => {
@@ -46,7 +46,7 @@ def _copy_button(label, content, props='outline'):
     return button
 
 
-def _sources():
+def configured_catalog_sources():
     result = {}
     factory = (
         os.getenv('DASHBOARD_CODEGEN_DB2_CONNECT', '').strip()
@@ -56,11 +56,31 @@ def _sources():
         profile = os.getenv('DASHBOARD_LOCAL_TOOLS_DB2_PROFILE', '').strip()
         key = hashlib.sha256(f'{factory}\0{profile}'.encode()).hexdigest()[:24]
         result['DB2'] = Db2Source(lambda: _connect(factory), key=f'db2-{key}')
+    # Registered profiles are aliases plus existing module:function factories, never credentials.
+    try:
+        extras = json.loads(os.getenv('DASHBOARD_LOCAL_TOOLS_DB2_PROFILES', '') or '{}')
+    except ValueError:
+        extras = {}
+    if isinstance(extras, dict):
+        for label, registered_factory in list(extras.items())[:30]:
+            if not isinstance(registered_factory, str) or not isinstance(label, str):
+                continue
+            label, registered_factory = label.strip()[:65], registered_factory.strip()
+            if not label or label in result or label.casefold() == 'sqlite' or not registered_factory:
+                continue
+            key = hashlib.sha256(f'{registered_factory}\0{label}'.encode()).hexdigest()[:24]
+            result[label] = Db2Source(lambda factory=registered_factory: _connect(factory), key=f'db2-{key}')
     sqlite_path = os.getenv('DASHBOARD_LOCAL_TOOLS_SQLITE', '').strip()
     if sqlite_path:
         path = Path(sqlite_path).expanduser()
         result['SQLite'] = SQLiteSource(path if path.is_absolute() else workspace_root() / path)
     return result
+
+
+def catalog_profile_label(label):
+    if label == 'DB2':
+        return os.getenv('DASHBOARD_LOCAL_TOOLS_DB2_PROFILE', '').strip() or label
+    return label
 
 
 def _metadata_grid(snapshot):
@@ -71,8 +91,8 @@ def _metadata_grid(snapshot):
         ui.label('이전 형식의 저장본입니다. 새로고침하면 설명과 길이 정보를 읽어와요.').classes('text-sm text-orange-700')
     with ui.row().classes('w-full items-center gap-2'):
         query = ui.input('컬럼명·설명 필터').props('dense clearable').classes('grow min-w-40')
-        _copy_button('컬럼명 복사', ', '.join(col.name for col in snapshot.columns), 'outline dense')
-        _copy_button('표 복사', catalog_export.as_text(snapshot, 'tsv'), 'outline dense')
+        copy_button('컬럼명 복사', ', '.join(col.name for col in snapshot.columns), 'outline dense')
+        copy_button('표 복사', catalog_export.as_text(snapshot, 'tsv'), 'outline dense')
 
         def download(format):
             encoding = 'utf-8-sig' if format == 'csv' else 'utf-8'
@@ -102,9 +122,43 @@ def _metadata_grid(snapshot):
 
     query.on_value_change(filter_changed)
 
+def open_metadata_dialog(snapshot, *, save_metadata=None):
+    """Reuse the same metadata viewer in AI Chat and other local tools."""
+    with ui.dialog().props('full-width') as dialog, ui.card().classes('w-full max-w-screen-xl max-h-[90vh] overflow-auto'):
+        with ui.row().classes('w-full items-center justify-between'):
+            ui.label('테이블 메타').classes('text-lg font-bold')
+            ui.button(icon='close', on_click=dialog.close).props('flat round aria-label=닫기').mark('table-metadata-close')
+        ui.label(f'원본 DB: {snapshot.dialect.upper()} · 카탈로그: {snapshot.catalog_name or "없음"} '
+                 f'· 스키마: {snapshot.table.schema} · 조회 시각: {snapshot.synced_at}').classes('text-sm text-gray-500')
+        if snapshot.warning:
+            ui.label(snapshot.warning).classes('text-sm text-orange-700')
+        if save_metadata is not None:
+            with ui.row().classes('w-full items-center'):
+                save_status = ui.label('').props('aria-live=polite').classes('text-sm')
+
+                async def save():
+                    save_btn.disable()
+                    try:
+                        await asyncio.to_thread(save_metadata)
+                        save_status.set_text('로컬 SQLite에 저장했어요.')
+                    except CatalogError as exc:
+                        save_status.set_text(str(exc))
+                    except (OSError, sqlite3.Error):
+                        save_status.set_text('저장하지 못했어요. 대시보드 데이터 폴더를 확인하세요.')
+                    finally:
+                        save_btn.enable()
+
+                save_btn = ui.button('메타 저장', icon='save', on_click=save)
+                if snapshot.warning or not snapshot.details_loaded:
+                    save_btn.disable()
+                    save_status.set_text('최신 메타를 조회한 뒤 저장하세요.')
+        _metadata_grid(snapshot)
+    dialog.on('hide', lambda: dialog.delete())
+    dialog.open()
+
 
 def catalog_card():
-    sources = _sources()
+    sources = configured_catalog_sources()
     catalog = Catalog(data_root() / 'local-tools' / 'catalog.sqlite3')
     tables = []
     snapshot = None
@@ -119,7 +173,7 @@ def catalog_card():
             ).classes('text-sm')
             return
         with ui.row().classes('w-full items-center gap-2'):
-            engine = ui.select(list(sources), value=next(iter(sources)), label='연결').classes('w-28')
+            engine = ui.select(list(sources), value=next(iter(sources)), label='연결').classes('min-w-32')
             schema = ui.input('스키마 (선택)').props('maxlength=128 dense').classes('w-36')
             keyword = ui.input('테이블명 일부').props('maxlength=128 dense').classes('grow min-w-36')
             search_btn = ui.button('테이블 검색', icon='search')
@@ -212,7 +266,11 @@ def catalog_card():
             if getattr(snapshot, 'warning', None):
                 ui.label(snapshot.warning).classes('text-sm text-orange-700')
             ui.label(f'컬럼 {len(columns)}개 · PK: ' + (', '.join(c.name for c in keys) or '없음')).classes('font-semibold')
-            _metadata_grid(snapshot)
+            selected, selected_source = snapshot, sources[engine.value]
+            profile = catalog_profile_label(engine.value)
+            ui.button('메타 보기', icon='table_view', on_click=lambda: open_metadata_dialog(
+                selected, save_metadata=lambda: catalog.save_explicit(selected_source, selected, profile)
+            )).props('outline no-caps')
             ui.label('CRUD SQL 예시').classes('font-semibold mt-2')
             with ui.tabs().classes('w-full') as tabs:
                 select_tab = ui.tab('SELECT')
@@ -233,7 +291,7 @@ def catalog_card():
                 ui.code(e.sql, language='sql').classes('w-full')
                 with ui.row().classes('w-full justify-between items-center'):
                     ui.label('바인딩 순서: ' + (', '.join(f'{i}. {name}' for i, name in enumerate(e.bindings, 1)) or '없음')).classes('text-sm')
-                    _copy_button('SQL 복사', e.sql, 'flat dense')
+                    copy_button('SQL 복사', e.sql, 'flat dense')
             with ui.tab_panels(tabs, value=select_tab).classes('w-full'):
                 with ui.tab_panel(select_tab):
                     example('SELECT')
@@ -251,7 +309,7 @@ def catalog_card():
                         example('DELETE CHECK')
             if examples:
                 export = '\n\n'.join(f'-- {name}\n{item.sql}' for name, item in examples.items())
-                _copy_button('전체 SQL 복사', export)
+                copy_button('전체 SQL 복사', export)
 
     engine.on_value_change(lambda _: reset())
     offline.on_value_change(lambda _: (reset(), controls(False)))
@@ -438,7 +496,7 @@ def document_card(db):
                         if item.snippet:
                             ui.html(highlighted(item.snippet, raw), sanitize=True).classes('text-sm break-all')
                 export = '\n'.join(f'- {m.title} · {m.group or "그룹 없음"}' for m in items)
-                _copy_button('Markdown 복사', export)
+                copy_button('Markdown 복사', export)
         except (ValueError, OSError, sqlite3.Error):
             status.set_text('검색을 완료하지 못했어요. 색인을 갱신한 뒤 다시 검색하세요.')
         finally:

@@ -14,6 +14,7 @@ from app.common.db2_query import FACTORY_ENV, _connect
 LOCAL_TARGETS = ('VO', 'Mapper', 'Controller')
 DEFAULT_TEMPLATE_DIR = Path('app/docs/template/code')
 FILES = {'VO': 'vo.java.j2', 'Mapper': 'templateDao.xml.j2', 'Controller': 'ctl.java.j2'}
+OPTIONAL_FILES = {'Service': 'service.java.j2'}
 IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 JAVA_KEYWORDS = frozenset("""
 abstract assert boolean break byte case catch char class const continue default do double else enum
@@ -80,11 +81,13 @@ def _columns(rows):
     return result
 
 
-def _mapper_sql(table, columns):
+def _mapper_sql(table, columns, dialect="db2"):
     keys = [col for col in columns if col['PK_YN'] == 'Y']
+    keys.sort(key=lambda col: col.get('PK_ORDER', 0))
     if not keys:
         raise ValueError('기본키(PK)가 없는 테이블은 Mapper XML을 생성하지 않습니다.')
-    changes = [col for col in columns if col['PK_YN'] != 'Y']
+    changes = [col for col in columns if col['PK_YN'] != 'Y' and not col.get('GENERATED')]
+    insertable = [col for col in columns if not col.get('GENERATED')]
     if not changes:
         raise ValueError('기본키 이외에 변경할 컬럼이 없어 Mapper XML을 생성하지 않습니다.')
 
@@ -95,15 +98,46 @@ def _mapper_sql(table, columns):
         return f"{col['COLNAME']} = {bind(col)}"
 
     names = ',\n    '.join(col['COLNAME'] for col in columns)
-    values = ',\n    '.join(bind(col) for col in columns)
+    insert_names = ',\n    '.join(col['COLNAME'] for col in insertable)
+    values = ',\n    '.join(bind(col) for col in insertable)
+    suffix = '\nWITH UR' if dialect == 'db2' else ''
     where = ' AND '.join(assign(col) for col in keys)
     update = ',\n    '.join(assign(col) for col in changes)
     return {
-        'select_sql': f'SELECT {names}\nFROM {table}\nWHERE {where}\nWITH UR',
-        'insert_sql': f'INSERT INTO {table} ({names})\nVALUES ({values})',
+        'select_sql': f'SELECT {names}\nFROM {table}\nWHERE {where}{suffix}',
+        'insert_sql': f'INSERT INTO {table} ({insert_names})\nVALUES ({values})',
         'update_sql': f'UPDATE {table}\nSET {update}\nWHERE {where}',
         'delete_sql': f'DELETE FROM {table}\nWHERE {where}',
     }
+
+
+def _snapshot_rows(snapshot):
+    if snapshot.dialect not in ('db2', 'sqlite'):
+        raise ValueError('지원하지 않는 메타 원본 DB입니다.')
+    def type_name(col):
+        kind = col.type.upper().partition('(')[0].strip()
+        if snapshot.dialect == 'db2' or kind in TYPES:
+            return kind
+        if 'INT' in kind:
+            return 'BIGINT'
+        if any(t in kind for t in ('CHAR', 'CLOB', 'TEXT')):
+            return 'VARCHAR'
+        if 'BLOB' in kind or not kind:
+            return 'BLOB'
+        if any(t in kind for t in ('REAL', 'FLOA', 'DOUB')):
+            return 'DOUBLE'
+        return 'NUMERIC'
+
+    return [dict(zip(META_KEYS, (
+        snapshot.table.schema, snapshot.table.name, i, col.name, col.remarks,
+        type_name(col), col.length, col.scale, 'Y' if col.nullable else 'N',
+        col.default, 'Y' if col.pk_order else 'N',
+    ), strict=True), PK_ORDER=col.pk_order, GENERATED=col.generated)
+        for i, col in enumerate(snapshot.columns)]
+
+
+def snapshot_java_fields(snapshot):
+    return tuple((item['CAMEL_NAME'], item['JAVA_TYPE']) for item in _columns(_snapshot_rows(snapshot)))
 
 
 class LocalGenerator:
@@ -111,22 +145,38 @@ class LocalGenerator:
         self.template_dir = Path(template_dir)
         self.connect = connect
 
+    @property
+    def available_targets(self):
+        return (*LOCAL_TARGETS, 'Service') if (self.template_dir / OPTIONAL_FILES['Service']).is_file() else LOCAL_TARGETS
+
     def generate(self, request: GenerationRequest):
+        return self._generate(request)
+
+    def generate_from_snapshot(self, request: GenerationRequest, snapshot):
+        return self._generate(request, snapshot)
+
+    def _generate(self, request: GenerationRequest, snapshot=None):
         request.validate()
-        if any(t not in LOCAL_TARGETS for t in request.targets):
-            raise ValueError('실사용 템플릿은 VO, Mapper XML, Controller만 지원합니다.')
+        if any(t not in self.available_targets for t in request.targets):
+            raise ValueError('선택한 생성 대상의 실사용 템플릿이 없습니다.')
         if 'Controller' in request.targets and not request.program_name:
             raise ValueError('Controller 생성에는 화면 파일명(workItem.pgmNm)이 필요합니다.')
         env = ImmutableSandboxedEnvironment(loader=FileSystemLoader(self.template_dir),
                                             undefined=StrictUndefined, keep_trailing_newline=True,
                                             autoescape=False)
         templates = {}
+        template_names = FILES | OPTIONAL_FILES
         for target in request.targets:
             try:
-                templates[target] = env.get_template(FILES[target])
+                templates[target] = env.get_template(template_names[target])
             except (TemplateError, OSError, UnicodeError) as exc:
-                raise ValueError(f'{FILES[target]}을 읽을 수 없습니다. 로컬 템플릿을 확인하세요.') from exc
-        columns = _columns(_read_columns(request, self.connect))
+                raise ValueError(f'{template_names[target]}을 읽을 수 없습니다. 로컬 템플릿을 확인하세요.') from exc
+        if snapshot is not None:
+            if request.table_name != f'{snapshot.table.schema}.{snapshot.table.name}':
+                raise ValueError('선택한 테이블과 메타가 일치하지 않습니다.')
+            columns = _columns(_snapshot_rows(snapshot))
+        else:
+            columns = _columns(_read_columns(request, self.connect))
         schema, table = (str(columns[0][k]).strip() for k in ('TABSCHEMA', 'TABNAME'))
         if not all(IDENTIFIER.fullmatch(name) for name in (schema, table)):
             raise ValueError('따옴표가 필요한 DB2 스키마 또는 테이블명은 지원하지 않습니다.')
@@ -135,6 +185,7 @@ class LocalGenerator:
                     service_korean_name=request.service_korean_name.replace('*/', '* /'),
                     package_path=request.package_path, pgmNm=request.program_name)
         outputs = {
+            'Service': (f'{request.service_name}Service.java', 'java'),
             'VO': (f'{request.service_name}Vo.java', 'java'),
             'Mapper': (f'{request.service_name}Dao.xml', 'xml'),
             'Controller': (f'{request.program_name}Ctl.java', 'java'),
@@ -143,11 +194,11 @@ class LocalGenerator:
         for target, template in templates.items():
             args = dict(info=info, columns=columns)
             if target == 'Mapper':
-                args['maps'] = _mapper_sql(qualified_table, columns)
+                args['maps'] = _mapper_sql(qualified_table, columns, snapshot.dialect if snapshot else "db2")
             try:
                 content = template.render(**args)
             except TemplateError as exc:
-                raise ValueError(f'{FILES[target]} 렌더링 실패: {exc}') from exc
+                raise ValueError(f'{template_names[target]} 렌더링 실패: {exc}') from exc
             name, language = outputs[target]
             if target == 'Mapper':
                 try:

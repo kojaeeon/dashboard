@@ -63,6 +63,7 @@ async def test_sqlite_catalog_ui_and_offline_cache(user, tmp_path, monkeypatch):
     table.set_value(0)
     user.find(kind=ui.button, content='메타 조회').click()
     await user.should_see('PK: STORE, ID')
+    user.find(kind=ui.button, content='메타 보기').click()
     await user.should_see(kind=ui.button, content='컬럼명 복사')
     await user.should_see(kind=ui.button, content='표 복사')
     await user.should_see(kind=ui.button, content='CSV 내보내기')
@@ -73,6 +74,13 @@ async def test_sqlite_catalog_ui_and_offline_cache(user, tmp_path, monkeypatch):
     filter_box.set_value('stat')
     assert [row['name'] for row in grid.rows] == ['STATUS']
     assert any('WHERE "STORE" = ? AND "ID" = ?' in e.content for e in user.find(kind=ui.code).elements)
+    from app.ai_chat.local_catalog import Catalog
+    catalog = Catalog(tmp_path / 'local-tools' / 'catalog.sqlite3')
+    assert catalog.find_saved() == []
+    user.find(kind=ui.button, content='메타 저장').click()
+    await user.should_see('로컬 SQLite에 저장했어요.')
+    assert catalog.find_saved()[0].snapshot.table.name == 'ORDERS'
+    user.find(marker='table-metadata-close').click()
     os.rename(source, source.with_suffix('.gone'))
     user.find(kind=ui.switch, content='저장본만').click()
     user.find(kind=ui.button, content='테이블 검색').click()

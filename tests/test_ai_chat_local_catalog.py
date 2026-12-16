@@ -80,10 +80,10 @@ class TraceConnection:
         if 'FROM SYSCAT.COLUMNS' not in sql:
             return [('PRODUCT ', 'ORDERS ')]
         return [
-            ('CODE', 'VARCHAR', 'N', None, '', 'N', 2, '', 120, 0, '주문 코드', 30, 'CODEUNITS32', '주문 목록'),
-            ('STORE', 'INTEGER', 'N', None, '', 'N', 1, '', 4, 0, '영업점', None, None, '주문 목록'),
-            ('AMOUNT', 'DECIMAL', 'N', '0', '', 'N', 0, '', 10, 2, '=HYPERLINK("x") | <test>', None, None, '주문 목록'),
-            ('SYS_READ_ONLY', 'TIMESTAMP', 'N', None, 'A', 'N', 0, 'S', 10, 6, None, None, None, '주문 목록'),
+            ('CODE', 'VARCHAR', 'N', None, '', 'N', 2, '', 120, 0, '주문 코드', 30, 'CODEUNITS32', '주문 목록', 'DEMODB'),
+            ('STORE', 'INTEGER', 'N', None, '', 'N', 1, '', 4, 0, '영업점', None, None, '주문 목록', 'DEMODB'),
+            ('AMOUNT', 'DECIMAL', 'N', '0', '', 'N', 0, '', 10, 2, '=HYPERLINK("x") | <test>', None, None, '주문 목록', 'DEMODB'),
+            ('SYS_READ_ONLY', 'TIMESTAMP', 'N', None, 'A', 'N', 0, 'S', 10, 6, None, None, None, '주문 목록', 'DEMODB'),
         ]
 
 
@@ -95,6 +95,7 @@ def test_db2_queries_only_catalog_and_bind_values(tmp_path):
     assert cache.search(source, '_%junk', 'PRODUCT') == [ref]
     snapshot = cache.load(source, ref)
     assert snapshot.remarks == '주문 목록'
+    assert snapshot.catalog_name == 'DEMODB'
     assert snapshot.columns[0].remarks == '주문 코드'
     assert snapshot.columns[0].type == 'VARCHAR(30)'
     assert rows(snapshot)[0]['length'] == 120
@@ -133,3 +134,23 @@ def test_legacy_cache_is_readable_offline_and_upgrades_online(tmp_path):
     assert old.columns[0].name == 'CODE'
     new = cache.load(source, ref)
     assert new.details_loaded and not new.cached and new.remarks == '주문 목록'
+
+def test_explicit_save_is_separate_and_namespace_isolation(tmp_path):
+    from dataclasses import replace
+
+    statements = []
+    source = Db2Source(lambda: TraceConnection(statements), key='dev')
+    cache = Catalog(tmp_path / 'same.sqlite')
+    ref = TableRef('PRODUCT', 'ORDERS')
+    snapshot = cache.load(source, ref)
+    assert cache.find_saved() == []
+    cache.save_explicit(source, snapshot, '개발')
+    cache.save_explicit(source, replace(snapshot, catalog_name='ANOTHER'), '개발')
+    cache.save_explicit(Db2Source(lambda: pytest.fail('unexpected connection'), key='qa'), snapshot, 'QA')
+    cache.save_explicit(source, replace(snapshot, remarks='재저장'), '개발')
+    assert len(cache.find_saved()) == 3
+    hits = cache.find_saved('재저장', source_key='dev', dialect='db2', catalog_name='DEMODB', schema='PRODUCT')
+    assert len(hits) == 1
+    assert hits[0].snapshot.columns == snapshot.columns and hits[0].snapshot.cached
+    assert ('dev', '개발', 'db2', 'ANOTHER', 'PRODUCT') in cache.saved_facets()
+    assert len(statements) == 1

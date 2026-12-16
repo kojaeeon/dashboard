@@ -44,6 +44,15 @@ class Snapshot:
     warning: str | None = None
     remarks: str = ''
     details_loaded: bool = True
+    catalog_name: str = ''
+
+
+@dataclass(frozen=True)
+class SavedMetadata:
+    source_key: str
+    profile_label: str
+    saved_at: str
+    snapshot: Snapshot
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,9 @@ class SQLiteSource:
             """, (_like(term), schema, schema, limit))
             return [TableRef(*row) for row in rows]
 
+    def namespaces(self):
+        return [('', 'main')]
+
     def columns(self, ref):
         if ref.schema != 'main' or ref.name.lower().startswith('sqlite_'):
             return ()
@@ -124,7 +136,7 @@ WHERE TYPE = 'T' AND UPPER(TABNAME) LIKE UPPER(?) ESCAPE '!'
 _DB2_COLUMNS = """
 SELECT C.COLNAME, C.TYPENAME, C.NULLS, C."DEFAULT", C.GENERATED, C.IDENTITY,
        COALESCE(P.COLSEQ, 0), C.HIDDEN, C."LENGTH", C."SCALE",
-       C.REMARKS, C.STRINGUNITSLENGTH, C.TYPESTRINGUNITS, B.REMARKS
+       C.REMARKS, C.STRINGUNITSLENGTH, C.TYPESTRINGUNITS, B.REMARKS, CURRENT SERVER
 FROM SYSCAT.COLUMNS C
 JOIN SYSCAT.TABLES B ON B.TABSCHEMA = C.TABSCHEMA AND B.TABNAME = C.TABNAME
 LEFT JOIN (
@@ -164,6 +176,30 @@ class Db2Source:
             cur.execute(sql, params)
             return [TableRef(str(a).rstrip(), str(b).rstrip()) for a, b in cur.fetchall()]
 
+    def search_details(self, term, schema, limit):
+        conditional = ' AND UPPER(TABSCHEMA) = UPPER(?)' if schema else ''
+        bound = max(1, min(100, int(limit)))
+        term = _like(str(term or '').strip()[:128])
+        sql = """
+            SELECT RTRIM(TABSCHEMA), RTRIM(TABNAME), REMARKS
+            FROM SYSCAT.TABLES WHERE TYPE = 'T'
+              AND (UPPER(TABNAME) LIKE UPPER(?) ESCAPE '!'
+                   OR UPPER(REMARKS) LIKE UPPER(?) ESCAPE '!')
+        """ + conditional + f' ORDER BY TABSCHEMA, TABNAME FETCH FIRST {bound} ROWS ONLY'
+        with closing(self._factory()) as conn, closing(conn.cursor()) as cur:
+            cur.execute(sql, (term, term, schema) if schema else (term, term))
+            return [(TableRef(str(schema).rstrip(), str(table).rstrip()), str(remarks or '').strip())
+                    for schema, table, remarks in cur.fetchall()]
+
+    def namespaces(self):
+        with closing(self._factory()) as conn, closing(conn.cursor()) as cur:
+            cur.execute("""
+                SELECT DISTINCT CURRENT SERVER, RTRIM(TABSCHEMA)
+                FROM SYSCAT.TABLES WHERE TYPE = 'T'
+                ORDER BY 2 FETCH FIRST 200 ROWS ONLY
+            """, ())
+            return [(str(catalog or '').strip(), str(schema or '').strip()) for catalog, schema in cur.fetchall()]
+
     def columns(self, ref):
         return self.metadata(ref)[0]
 
@@ -181,10 +217,12 @@ class Db2Source:
                 string_length, str(string_unit or '').strip(),
             )
             for (name, kind, nulls, default, generated, identity, pk, hidden,
-                 length, scale, remarks, string_length, string_unit, _) in rows
+                 length, scale, remarks, string_length, string_unit, _, _) in rows
             if str(hidden or '').strip() not in {'S', 'I'} or int(pk or 0) > 0
         )
-        return columns, str(rows[0][-1] or '').strip() if rows else ''
+        if not rows:
+            return columns, '', ''
+        return columns, str(rows[0][-2] or '').strip(), str(rows[0][-1] or '').strip()
 
 
 class Catalog:
@@ -239,6 +277,7 @@ class Catalog:
                     ref, tuple(Column(**col) for col in (saved if legacy else saved['columns'])),
                     stamp, source.dialect, True, warning, '' if legacy else saved.get('remarks', ''),
                     not legacy or source.dialect != 'db2',
+                    '' if legacy else saved.get('catalog_name', ''),
                 )
 
             if cached_only:
@@ -247,11 +286,11 @@ class Catalog:
                 raise CatalogError('선택한 테이블의 메타 저장본이 없습니다.')
             if row and not refresh:
                 previous = cached()
-                if previous.details_loaded:
+                if previous.details_loaded and (source.dialect != 'db2' or previous.catalog_name):
                     return previous
             try:
                 metadata = getattr(source, 'metadata', None)
-                columns, remarks = metadata(ref) if metadata else (source.columns(ref), '')
+                columns, remarks, catalog_name = metadata(ref) if metadata else (source.columns(ref), '', '')
             except Exception as exc:
                 msg = 'DB 메타 조회에 실패했습니다. 연결과 메타 조회 권한을 확인하세요.'
                 if row:
@@ -273,8 +312,85 @@ class Catalog:
                     DO UPDATE SET synced_at=excluded.synced_at, columns_json=excluded.columns_json
                 """, (*key, stamp, json.dumps({
                         'columns': [asdict(col) for col in columns], 'remarks': remarks,
+                        'catalog_name': catalog_name,
                     }, ensure_ascii=False)))
-            return Snapshot(ref, columns, stamp, source.dialect, remarks=remarks)
+            return Snapshot(ref, columns, stamp, source.dialect, remarks=remarks, catalog_name=catalog_name)
+
+    def _saved_db(self):
+        conn = self._cache()
+        try:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS saved_table_metadata (
+                    source_key TEXT NOT NULL, profile_label TEXT NOT NULL,
+                    dialect TEXT NOT NULL, catalog_name TEXT NOT NULL,
+                    schema_name TEXT NOT NULL, table_name TEXT NOT NULL,
+                    remarks TEXT NOT NULL, synced_at TEXT NOT NULL, saved_at TEXT NOT NULL,
+                    columns_json TEXT NOT NULL,
+                    PRIMARY KEY (source_key, dialect, catalog_name, schema_name, table_name)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS saved_table_metadata_lookup
+                ON saved_table_metadata(dialect, catalog_name, schema_name, table_name)
+            """)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def save_explicit(self, source, snapshot, profile_label=''):
+        """Persist a selected table's definition, separate from the automatic cache."""
+        if snapshot.dialect != source.dialect or not snapshot.columns or snapshot.warning or not snapshot.details_loaded:
+            raise CatalogError('정상 조회한 메타만 저장할 수 있어요. 새로고침 후 다시 시도하세요.')
+        saved_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        label = str(profile_label).strip()[:120] or snapshot.dialect.upper()
+        with closing(self._saved_db()) as conn, conn:
+            conn.execute("""
+                INSERT INTO saved_table_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (source_key, dialect, catalog_name, schema_name, table_name)
+                DO UPDATE SET profile_label=excluded.profile_label, remarks=excluded.remarks,
+                              synced_at=excluded.synced_at, saved_at=excluded.saved_at,
+                              columns_json=excluded.columns_json
+            """, (source.key, label, snapshot.dialect, snapshot.catalog_name,
+                  snapshot.table.schema, snapshot.table.name, snapshot.remarks, snapshot.synced_at, saved_at,
+                  json.dumps([asdict(col) for col in snapshot.columns], ensure_ascii=False)))
+        return SavedMetadata(source.key, label, saved_at, snapshot)
+
+    def saved_facets(self):
+        with closing(self._saved_db()) as conn:
+            return conn.execute("""
+                SELECT source_key, MAX(profile_label), dialect, catalog_name, schema_name
+                FROM saved_table_metadata
+                GROUP BY source_key, dialect, catalog_name, schema_name
+                ORDER BY 2, dialect, catalog_name, schema_name
+            """).fetchall()
+
+    def find_saved(self, term='', *, source_key=None, dialect=None, catalog_name=None, schema=None, limit=50):
+        """Search explicit snapshots only; no source objects or network needed."""
+        query = """
+            SELECT source_key, profile_label, dialect, catalog_name, schema_name,
+                   table_name, remarks, synced_at, saved_at, columns_json
+            FROM saved_table_metadata
+            WHERE (instr(lower(table_name), lower(?)) > 0 OR instr(lower(remarks), lower(?)) > 0 OR ? = '')
+        """
+        term = str(term or '').strip()[:128]
+        params = [term, term, term]
+        for field, value in (('source_key', source_key), ('dialect', dialect),
+                             ('catalog_name', catalog_name), ('schema_name', schema)):
+            if value is not None:
+                query += f' AND {field} = ?'
+                params.append(value)
+        query += ' ORDER BY saved_at DESC, profile_label, catalog_name, schema_name, table_name LIMIT ?'
+        params.append(max(1, min(200, int(limit))))
+        with closing(self._saved_db()) as conn:
+            records = conn.execute(query, params).fetchall()
+        return [
+            SavedMetadata(source_key, label, saved, Snapshot(
+                TableRef(schema, table), tuple(Column(**col) for col in json.loads(columns)),
+                synced, dialect, cached=True, remarks=remarks, catalog_name=catalog_name,
+            ))
+            for source_key, label, dialect, catalog_name, schema, table, remarks, synced, saved, columns in records
+        ]
 
 
 def _quote(value):
