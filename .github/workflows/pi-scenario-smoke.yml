@@ -3,7 +3,7 @@ name: Pi Scenario Windows Smoke
 on:
   workflow_dispatch:
   push:
-    branches: [main, pi-scenario-check]
+    branches: [main, 'pi-scenario-*']
     paths:
       - 'app/ai_chat/**'
       - 'app/testing/**'
