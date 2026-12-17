@@ -94,7 +94,7 @@ def inspect_page(url, config=None):
     targets = []
     try:
         with sync_playwright() as pw:
-            launch = {'headless': True, 'timeout': 15000}
+            launch = {'headless': True, 'timeout': 40000}
             executable = config.executable_path
             if not executable and config.browser == 'chromium':
                 executable = os.environ.get('KJA_PORTABLE_CHROMIUM')

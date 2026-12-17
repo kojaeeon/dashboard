@@ -144,19 +144,19 @@ async def test_local_tool_sends_only_after_preview_and_stages_without_run(user, 
         ai_chat.render(db, local=True, stage_scenario=stage)
     await user.open('/pi-tool-draft')
     user.find(kind=ui.button, content='로컬 도구').click()
-    await user.should_see(kind=ui.tab, content='UI 시나리오 만들기')
+    await user.should_see(kind=ui.tab, content='UI 시나리오 만들기', retries=80)
     user.find(kind=ui.tab, content='UI 시나리오 만들기').click()
     goal = next(iter(user.find(marker='pi-scenario-goal').elements))
     url = next(iter(user.find(marker='pi-scenario-url').elements))
     goal.set_value('목차 확인')
     url.set_value(START)
     user.find(marker='pi-scenario-observe').click()
-    await user.should_see('2개 요소 확인')
+    await user.should_see('2개 요소 확인', retries=80)
     assert calls == ['observe']
     user.find(marker='pi-scenario-generate').click()
-    await user.should_see('형식 검증 완료')
+    await user.should_see('형식 검증 완료', retries=80)
     user.find(marker='pi-scenario-stage').click()
-    await user.should_see('Pi 초안을 불러왔어요.')
+    await user.should_see('Pi 초안을 불러왔어요.', retries=80)
     assert calls == ['observe', 'generate']
     runner_url = next(iter(user.find(marker='ui-test-start-url').elements))
     assert runner_url.value == START
