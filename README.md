@@ -60,9 +60,9 @@ Pi에서 승인된 Wi-Fi 환경, AI 기능을 활성화한 pico-outbox와 새 Pi
 
 ### AI Chat · 로컬 도구
 
-**AI Chat → 로컬 도구**는 PicoLink나 모델 연결 없이 사용합니다. `/crud` 또는
-`/문서찾기 검색어`를 입력하고 Enter를 눌러도 열립니다. 결과는 현재 화면에만 표시하며
-AI 대화 기록·외부 모델 요청에 포함하지 않습니다.
+**AI Chat → 로컬 도구**의 DB CRUD 예시와 문서찾기는 PicoLink나 모델 연결 없이 사용합니다.
+`/crud` 또는 `/문서찾기 검색어`를 입력하고 Enter를 눌러도 열립니다. 이 두 도구의 결과는
+AI 대화 기록·외부 모델 요청에 포함하지 않습니다. **UI 시나리오 만들기**는 [별도 Pi Toolkit 연결](#ai-chat-로컬-도구-pi-ui-시나리오-만들기)을 사용합니다.
 
 - **DB CRUD 예시**: DB2는 기존 `DASHBOARD_CODEGEN_DB2_CONNECT` 또는
   `DASHBOARD_DB2_CONNECT` 연결 함수를 재사용합니다. 같은 함수가 환경에 따라 다른
