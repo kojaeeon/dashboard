@@ -8,8 +8,11 @@ from app.common.pipelines import PipelineMonitor
 from app.pages import pipeline_monitor
 
 
-def render(db: Database, monitor=None, *, local_telegram=False):
-    ui.label('Work').classes('page-title')
+def render(db: Database, monitor=None, *, local_telegram=False, open_telegram=None):
+    with ui.row().classes('w-full items-center justify-between'):
+        ui.label('Work').classes('page-title')
+        if open_telegram is not None:
+            ui.button('텔레그램 열기', icon='send', on_click=open_telegram).props('outline').mark('work-telegram-open')
     with ui.expansion('ADO · WIQL 조회', icon='cloud', value=False).classes('w-full'):
         async def query():
             query_button.disable()

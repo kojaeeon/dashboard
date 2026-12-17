@@ -10,7 +10,7 @@ from app.theme import apply_theme
 from app.runtime import DEFAULT_PORTABLE_PORT, workspace_root
 from app.script_signals import ScriptSignals
 from app.script_receipts import ReceiptImporter
-from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, scripts, ai_chat
+from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, scripts, ai_chat, work_telegram
 
 load_dotenv()
 
@@ -42,11 +42,14 @@ def index():
     local = (os.getenv('DASHBOARD_HOST', '127.0.0.1') in ('127.0.0.1', '::1', 'localhost')
              and request and request.client and request.client.host in ('127.0.0.1', '::1')
              and request.url.hostname in ('127.0.0.1', '::1', 'localhost'))
+    open_telegram, close_telegram = work_telegram.render(db) if local else (None, None)
+    if close_telegram:
+        tabs.on_value_change(lambda event: close_telegram() if event.value != 'Work' else None)
     with ui.tab_panels(tabs, value=md_tab).classes('w-full bg-transparent'):
         with ui.tab_panel(md_tab).classes('p-0'):
             handlers.update(markdown.render(db))
         with ui.tab_panel(work_tab).classes('p-0'):
-            work.render(db, pipeline_monitor, local_telegram=bool(local))
+            work.render(db, pipeline_monitor, local_telegram=bool(local), open_telegram=open_telegram)
         with ui.tab_panel(schedule_tab).classes('p-0'):
             schedule.render(db)
         with ui.tab_panel(test_tab).classes('p-0'):

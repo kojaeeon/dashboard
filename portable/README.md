@@ -17,3 +17,5 @@ AI Chat의 질문·답변은 마우스로 원하는 영역을 선택하고 Ctrl+
 탐색기와 Windows 앱 창, 대시보드 상단 KJA_BOARD에 Red Dash 아이콘을 사용합니다.
 
 Work의 텔레그램 알림은 **PicoLink 0.6.1 이상 EXE**와 Pi 웹 중계가 필요합니다. Dashboard ZIP에 PicoLink는 포함되지 않으며, 포터블 `pico_link_exe` 또는 `DASHBOARD_TELEGRAM_PICO_LINK_EXE`로 연결하세요.
+
+Work 텔레그램 대화창은 별도로 **PicoLink 0.6.3 이상 EXE**와 대화 기록을 활성화한 Pi/Pico가 필요합니다. 기존 파이프라인 알림만 사용한다면 기존의 0.6.1 요구 사항은 변경되지 않습니다.
