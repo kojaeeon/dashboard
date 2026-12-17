@@ -15,3 +15,5 @@ AI Chat의 질문·답변은 마우스로 원하는 영역을 선택하고 Ctrl+
 브라우저 방식(`python -m app.main`)은 기존 소스 설치에서 그대로 실행할 수 있습니다. 포터블 앱의 로컬 서버는 `127.0.0.1`에만 열립니다.
 
 탐색기와 Windows 앱 창, 대시보드 상단 KJA_BOARD에 Red Dash 아이콘을 사용합니다.
+
+Work의 텔레그램 알림은 **PicoLink 0.6.1 이상 EXE**와 Pi 웹 중계가 필요합니다. Dashboard ZIP에 PicoLink는 포함되지 않으며, 포터블 `pico_link_exe` 또는 `DASHBOARD_TELEGRAM_PICO_LINK_EXE`로 연결하세요.

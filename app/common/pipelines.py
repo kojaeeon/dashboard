@@ -10,6 +10,7 @@ import subprocess
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.common.ado_client import AdoClient, AdoConfig
+from app.common.pipeline_telegram import TelegramStore, local_listener, send_telegram_pipeline
 
 POLL_SECONDS = 15
 RESULT_LABELS = {
@@ -151,6 +152,8 @@ class PipelineStore:
                     created TEXT NOT NULL, UNIQUE(project, build_id));
             ''')
 
+        self.telegram = TelegramStore(db)
+
     def watches(self):
         with self.db.connect() as con:
             rows = [dict(row) for row in con.execute('SELECT * FROM pipeline_watches ORDER BY id')]
@@ -190,6 +193,7 @@ class PipelineStore:
                      '[]' if changed else old['history'], watch_id))
                 if changed or not enabled:
                     con.execute("DELETE FROM pipeline_alerts WHERE watch_id=? AND state='pending'", (watch_id,))
+                    self.telegram.cancel_watch(con, watch_id)
                 return watch_id
         except sqlite3.IntegrityError:
             raise ValueError('같은 Definition ID와 브랜치가 이미 등록되어 있습니다.') from None
@@ -197,6 +201,7 @@ class PipelineStore:
     def delete(self, watch_id):
         with self.db.connect() as con:
             con.execute('DELETE FROM pipeline_watches WHERE id=?', (watch_id,))
+            self.telegram.cancel_watch(con, watch_id)
             con.execute("DELETE FROM pipeline_alerts WHERE watch_id=? AND state='pending'", (watch_id,))
 
     @property
@@ -211,7 +216,7 @@ class PipelineStore:
             con.execute('UPDATE pipeline_watches SET error=? WHERE id=? AND revision=? AND checked IS ?',
                         (message, watch['id'], watch['revision'], watch['checked']))
 
-    def update(self, watch, checked, history, project, alerts):
+    def update(self, watch, checked, history, project, alerts, telegram_events=()):
         with self.db.connect() as con:
             changed = con.execute('''
                 UPDATE pipeline_watches SET checked=?, error='', history=?
@@ -224,6 +229,8 @@ class PipelineStore:
                     INSERT OR IGNORE INTO pipeline_alerts (project,build_id,watch_id,title,message,created)
                     VALUES (?,?,?,?,?,?)''',
                     [(project, build_id, watch['id'], title, message, checked) for build_id, title, message in alerts])
+                if telegram_events:
+                    self.telegram.enqueue(con, watch, project, telegram_events, checked)
 
     def claim_alert(self):
         with self.db.connect() as con:
@@ -255,10 +262,13 @@ def pipeline_client():
 
 
 class PipelineMonitor:
-    def __init__(self, db, *, client_factory=pipeline_client, notifier=send_popup):
+    def __init__(self, db, *, client_factory=pipeline_client, notifier=send_popup,
+                 telegram_notifier=send_telegram_pipeline):
         self.store = PipelineStore(db)
         self.client_factory = client_factory
         self.notifier = notifier
+        self.telegram_notifier = telegram_notifier
+        self._telegram_lock = asyncio.Lock()
         self._lock = asyncio.Lock()
 
     async def poll(self):
@@ -286,6 +296,39 @@ class PipelineMonitor:
                     self.store.finish_alert(alert['id'], str(error))
                 else:
                     self.store.finish_alert(alert['id'])
+            async with self._telegram_lock:
+                # Bound each dispatch pass so alerts cannot monopolize the UI timer.
+                for _ in range(6):
+                    claimed = self.store.telegram.claim()
+                    if claimed is None:
+                        break
+                    settings, alert = claimed
+                    current = self.store.telegram.settings()
+                    if (not current.enabled or current.port != settings.port or current.since != settings.since
+                            or alert['watch_id'] not in current.watch_ids or self.store.paused
+                            or not any(w['enabled'] and w['id'] == alert['watch_id'] for w in self.store.watches())):
+                        self.store.telegram.finish(alert['id'], '설정이 바뀌어 전송하지 않았습니다.')
+                        continue
+                    payload = {'id': alert['id'], 'name': alert['name'],
+                               'start_kst': alert['start_kst'], 'status': alert['result']}
+                    await self._send_telegram(current.port, alert, payload)
+
+    async def _send_telegram(self, port, alert, payload):
+        try:
+            await asyncio.to_thread(self.telegram_notifier, self.store.db, port, payload)
+        except OSError as error:
+            self.store.telegram.finish(alert['id'], str(error))
+            return False
+        self.store.telegram.finish(alert['id'])
+        return True
+
+    async def test_telegram(self):
+        if not local_listener():
+            return False
+        async with self._telegram_lock:
+            settings = self.store.telegram.settings()
+            alert = self.store.telegram.create_test()
+            return await self._send_telegram(settings.port, alert, {'id': alert['id'], 'test': True})
 
     async def _scan(self, client, watch):
         stamp = now()
@@ -300,6 +343,8 @@ class PipelineMonitor:
         )
         history = {item['id']: item for item in watch['history']}
         candidates = {}
+        telegram_events = {}
+        telegram = self.store.telegram.settings() if local_listener() else None
         for raw in [*recent, *completed]:
             run = run_summary(raw)
             if branch and not fnmatchcase(run['branch'], branch):
@@ -311,6 +356,11 @@ class PipelineMonitor:
             if run['status'] == 'completed' and finished and since <= finished <= stamp:
                 if run['result'] in watch['results']:
                     candidates[run['id']] = run
+                if telegram and telegram.enabled and watch['id'] in telegram.watch_ids:
+                    telegram_events[run['id']] = {
+                        'id': run['id'], 'result': run['result'], 'started': run['started'],
+                        'finished_at': finished.isoformat(),
+                    }
 
         latest = sorted(history.values(), key=lambda run: (run['queued'], run['id']), reverse=True)[:MAX_HISTORY]
         detail_runs = {run['id']: run for run in candidates.values()
@@ -335,4 +385,5 @@ class PipelineMonitor:
             if step:
                 message += f'\n{step}'
             alerts.append((run['id'], f'파이프라인 {result}', message.replace('\0', '')))
-        self.store.update(watch, stamp.isoformat(), latest, ado_project_url(client.config), alerts)
+        self.store.update(watch, stamp.isoformat(), latest, ado_project_url(client.config), alerts,
+                          sorted(telegram_events.values(), key=lambda event: (event['finished_at'], event['id'])))

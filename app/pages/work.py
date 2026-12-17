@@ -8,7 +8,7 @@ from app.common.pipelines import PipelineMonitor
 from app.pages import pipeline_monitor
 
 
-def render(db: Database, monitor=None):
+def render(db: Database, monitor=None, *, local_telegram=False):
     ui.label('Work').classes('page-title')
     with ui.expansion('ADO · WIQL 조회', icon='cloud', value=False).classes('w-full'):
         async def query():
@@ -50,4 +50,4 @@ def render(db: Database, monitor=None):
         ui.label('컬럼 제목에서 정렬·필터를 사용할 수 있습니다. 행을 더블클릭하면 상세 내용을 표시합니다.').classes('text-sm text-gray-500')
         result_status = ui.label('실행 전 · 조회 결과가 없습니다.')
 
-    pipeline_monitor.render(monitor or PipelineMonitor(db))
+    pipeline_monitor.render(monitor or PipelineMonitor(db), local_telegram=local_telegram)

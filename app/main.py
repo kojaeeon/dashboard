@@ -44,7 +44,7 @@ def index():
         with ui.tab_panel(md_tab).classes('p-0'):
             handlers.update(markdown.render(db))
         with ui.tab_panel(work_tab).classes('p-0'):
-            work.render(db, pipeline_monitor)
+            work.render(db, pipeline_monitor, local_telegram=bool(local))
         with ui.tab_panel(schedule_tab).classes('p-0'):
             schedule.render(db)
         with ui.tab_panel(test_tab).classes('p-0'):

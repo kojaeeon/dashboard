@@ -2,6 +2,7 @@
 from nicegui import ui
 
 from app.common.ado_client import AdoConfig
+from app.common.pipeline_telegram import EVENT_LABELS, local_listener, valid_name
 from app.common.pipelines import (
     POLL_SECONDS, RESULT_LABELS, ado_page, read_time, state_label, timeline_details,
 )
@@ -51,7 +52,7 @@ def _grid_row(watch):
     }
 
 
-def render(monitor):
+def render(monitor, *, local_telegram=False):
     store = monitor.store
     watches = {}
     selected_id = None
@@ -207,6 +208,93 @@ def render(monitor):
             if alert['error']:
                 ui.label(alert['error']).classes('text-negative')
 
+    @ui.refreshable
+    def show_telegram_alert(alert=None):
+        if not can_manage_telegram:
+            return
+        with ui.card().classes('w-full gap-2'):
+            ui.label('최근 텔레그램 알림').classes('text-lg font-semibold')
+            if not alert:
+                ui.label('발송 이력 없음').classes('text-grey-7')
+                return
+            labels = {'pending': '대기', 'dispatching': 'Pi 접수 요청 중', 'queued': 'Pi 접수',
+                      'error': '접수 미확인', 'canceled': '발송 취소'}
+            ui.label(f"{labels[alert['state']]} · {_time(alert['created'])}").classes('text-xs text-grey-7')
+            if alert['is_test']:
+                ui.label('대시보드 텔레그램 테스트 알림')
+            else:
+                ui.label(f"이름: {alert['name']}\n실행 시각: {alert['start_kst']}\n상태: {EVENT_LABELS[alert['result']]}").classes(
+                    'whitespace-pre-wrap break-words')
+            if alert['error']:
+                ui.label(alert['error']).classes('text-negative')
+
+    def show_telegram_settings():
+        if not can_manage_telegram:
+            return
+        config = store.telegram.settings()
+        targets = {w['id']: w['name'] for w in store.watches()}
+        selected_targets = [i for i in config.watch_ids if i in targets]
+        with ui.dialog() as dialog, ui.card().classes('w-full max-w-xl gap-3'):
+            ui.label('텔레그램 알림 설정').classes('text-lg font-semibold')
+            enabled = ui.switch('자동 발송', value=config.enabled).mark('telegram-auto')
+            port = ui.input('PicoLink 데이터 COM', value=config.port, placeholder='COM4').props(
+                'outlined dense').classes('w-full').mark('telegram-com')
+            chosen = ui.select(targets, value=selected_targets, multiple=True,
+                               label='자동 발송할 감시 대상').classes('w-full').props('outlined dense use-chips').mark('telegram-watches')
+            with ui.row().classes('gap-1'):
+                checks = {key: ui.checkbox(label, value=key in config.results).mark(f'telegram-result-{key}')
+                          for key, label in EVENT_LABELS.items()}
+            ui.label('선택한 대상의 표시 이름·실행 시작 시각(KST)·상태만 보내요. 브랜치·URL·로그는 보내지 않아요.').classes(
+                'text-xs text-grey-7 whitespace-normal')
+            ui.label('PicoLink 0.6.1 Windows EXE와 Pi 웹의 텔레그램 중계가 필요해요.').classes('text-xs text-grey-7')
+            with ui.column().classes('w-full rounded border p-3 gap-1'):
+                ui.label('외부로 보내는 내용 · 미리보기').classes('text-sm font-semibold')
+                preview = ui.label('').classes('whitespace-pre-wrap text-sm')
+            def update_preview():
+                selected = next(iter(chosen.value or []), None)
+                alias = targets.get(selected) or '예시 파이프라인'
+                if not valid_name(alias):
+                    alias = '표시 이름을 확인하세요'
+                label = next((EVENT_LABELS[key] for key, checkbox in checks.items() if checkbox.value), '실패')
+                preview.set_text(f'이름: {alias}\n실행 시각: 2026-12-17 17:30:12\n상태: {label}')
+            chosen.on_value_change(lambda _: update_preview())
+            for checkbox in checks.values():
+                checkbox.on_value_change(lambda _: update_preview())
+            update_preview()
+
+            def save():
+                try:
+                    store.telegram.save(enabled=enabled.value, port=port.value, watch_ids=chosen.value or [],
+                                        results=[key for key, checkbox in checks.items() if checkbox.value])
+                except ValueError as error:
+                    ui.notify(str(error), type='warning')
+                    return
+                ui.notify('텔레그램 알림 설정을 저장했습니다.', type='positive')
+                dialog.close()
+
+            async def test():
+                saved = store.telegram.settings()
+                if (port.value or '').strip().upper() != saved.port:
+                    ui.notify('변경한 데이터 COM을 먼저 저장하세요.', type='warning')
+                    return
+                with ui.dialog() as confirm, ui.card():
+                    ui.label('Pi에 연결된 1:1 텔레그램 채팅으로 고정 테스트 문구를 보낼까요?')
+                    ui.label('파이프라인 정보는 보내지 않습니다.')
+                    with ui.row().classes('justify-end w-full'):
+                        ui.button('취소', on_click=lambda: confirm.submit(False)).props('flat')
+                        ui.button('테스트 알림 전송', on_click=lambda: confirm.submit(True)).mark('telegram-test-confirm')
+                if await confirm:
+                    ok = await monitor.test_telegram()
+                    ui.notify('Pi 접수 · 텔레그램에서 수신을 확인하세요.' if ok else 'Pi 접수 미확인 · 최근 알림을 확인하세요.',
+                              type='positive' if ok else 'warning')
+                    show_telegram_alert.refresh(store.telegram.latest())
+
+            with ui.row().classes('w-full justify-end'):
+                ui.button('닫기', on_click=dialog.close).props('flat')
+                ui.button('테스트 발송', on_click=test).props('outline').mark('telegram-test')
+                ui.button('설정 저장', on_click=save).mark('telegram-save')
+        dialog.open()
+
     async def refresh_view():
         nonlocal watches, selected_id, selected_run_id, detail_key, detail, detail_error, initialized
         new_watches = {watch['id']: watch for watch in store.watches()}
@@ -238,6 +326,12 @@ def render(monitor):
         if alert != show_alert_state[0]:
             show_alert_state[0] = alert
             show_alert.refresh(alert)
+
+        if can_manage_telegram:
+            telegram_alert = store.telegram.latest()
+            if telegram_alert != telegram_alert_state[0]:
+                telegram_alert_state[0] = telegram_alert
+                show_telegram_alert.refresh(telegram_alert)
 
         key = (selected_id, run['id'], run['status'], run['result'],
                run['stage'], run.get('task'), run['failure']) if run else None
@@ -304,6 +398,8 @@ def render(monitor):
             await check_now()
 
     show_alert_state = [None]
+    telegram_alert_state = [None]
+    can_manage_telegram = local_telegram and local_listener()
     with ui.row().classes('w-full items-center justify-end gap-2'):
         status_label = ui.label('감시 상태 확인 중').classes('text-sm')
         check_button = ui.button('지금 확인', on_click=check_now).props('outline dense')
@@ -315,6 +411,9 @@ def render(monitor):
                     ui.label('파이프라인 모니터').classes('text-lg font-semibold')
                     with ui.row().classes('items-center gap-2'):
                         toolbar_link()
+                        if can_manage_telegram:
+                            ui.button('알림 설정', icon='notifications', on_click=show_telegram_settings).props(
+                                'outline').mark('telegram-settings')
                         ui.button('추가', icon='add', on_click=lambda: show_editor.refresh('add')).mark('pipeline-add')
                         edit_button = ui.button('수정', on_click=lambda: show_editor.refresh('edit')).props('outline')
                         delete_button = ui.button('삭제', on_click=delete_selected, color='negative').props(
@@ -340,5 +439,6 @@ def render(monitor):
         with ui.column().classes('w-full xl:w-80 shrink-0 gap-4'):
             show_editor()
             show_alert()
+            show_telegram_alert()
 
     ui.timer(3, refresh_view)
