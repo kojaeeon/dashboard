@@ -8,6 +8,12 @@ if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum 
 $test = Join-Path $env:RUNNER_TEMP 'Dashboard portable 테스트'
 Expand-Archive -LiteralPath $zip -DestinationPath $test
 $root = Join-Path $test 'Dashboard-portable'
+# The local catalog and Code Gen picker must be present in the extracted package.
+foreach ($entry in @('app/ai_chat/local_catalog.py', 'app/codegen/metadata_picker.py', 'app/codegen/extra_vo.py')) {
+    if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'runtime') $entry) -PathType Leaf)) {
+        throw "Missing packaged Code Gen dependency: $entry"
+    }
+}
 # Shell extraction exercises the embedded icon resource, independent of WebView2.
 Add-Type -AssemblyName System.Drawing
 $embedded = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $root 'Dashboard.exe'))
