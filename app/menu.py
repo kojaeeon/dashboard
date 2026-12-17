@@ -34,7 +34,7 @@ def build_menu(*, app_theme, mermaid_theme, mermaid_themes,
             work_tab = ui.tab('Work', icon='task_alt')
             schedule_tab = ui.tab('일정', icon='calendar_month')
             test_tab = ui.tab('UI_TEST', icon='science')
-            pyscript_tab = ui.tab('PyScript', icon='terminal')
+            script_tab = ui.tab('Script', icon='terminal')
             backup_tab = ui.tab('백업', icon='archive')
             code_gen_tab = ui.tab('code_gen', icon='code')
             query_tab = ui.tab('쿼리조회', icon='storage')
@@ -44,6 +44,6 @@ def build_menu(*, app_theme, mermaid_theme, mermaid_themes,
             f'flat dense aria-label="헤더 펼치기" aria-expanded=false aria-controls=c{header.id}'
         ).classes('studio-header-toggle studio-expand-header').tooltip('헤더 펼치기')
         expand.set_visibility(header_collapsed)
-    return tabs, md_tab, work_tab, test_tab, backup_tab, schedule_tab, code_gen_tab, mind_map_tab, query_tab, pyscript_tab, ai_tab
+    return tabs, md_tab, work_tab, test_tab, backup_tab, schedule_tab, code_gen_tab, mind_map_tab, query_tab, script_tab, ai_tab
 
 

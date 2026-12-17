@@ -9,7 +9,7 @@ $test = Join-Path $env:RUNNER_TEMP 'Dashboard portable 테스트'
 Expand-Archive -LiteralPath $zip -DestinationPath $test
 $root = Join-Path $test 'Dashboard-portable'
 # The local catalog and Code Gen picker must be present in the extracted package.
-foreach ($entry in @('app/ai_chat/local_catalog.py', 'app/codegen/metadata_picker.py', 'app/codegen/extra_vo.py')) {
+foreach ($entry in @('app/ai_chat/local_catalog.py', 'app/codegen/metadata_picker.py', 'app/codegen/extra_vo.py', 'app/script_runner.py', 'app/script_receipts.py')) {
     if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'runtime') $entry) -PathType Leaf)) {
         throw "Missing packaged Code Gen dependency: $entry"
     }
@@ -33,7 +33,17 @@ Push-Location (Join-Path $root 'runtime')
 try {
     & $python -c "import launch; assert launch.webview_installed(), 'CI needs WebView2'"
     & $python -m app.testing.worker --help
-    & $python -c "from app.pyscript_runner import list_scripts; assert list_scripts()"
+    & $python -c "from app.script_runner import list_scripts; assert list_scripts()"
+    $probeWorkspace = Join-Path $env:RUNNER_TEMP 'Script smoke workspace'
+    $probeFolder = Join-Path $probeWorkspace 'app\script'
+    New-Item -ItemType Directory -Force -Path $probeFolder | Out-Null
+    $probeName = 'test safe batch.bat'
+    @('@echo off', 'echo SCRIPT_SMOKE_OK') | Set-Content -LiteralPath (Join-Path $probeFolder $probeName) -Encoding ascii
+    $prevWorkspace = $env:KJA_PORTABLE_WORKSPACE
+    try {
+        $env:KJA_PORTABLE_WORKSPACE = $probeWorkspace
+        & $python -c "from app.script_runner import run_script; r=run_script('local:test safe batch.bat'); assert r.exit_code == 0 and 'SCRIPT_SMOKE_OK' in r.output, r"
+    } finally { $env:KJA_PORTABLE_WORKSPACE = $prevWorkspace }
 }
 finally { Pop-Location }
 $launcher = Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -PassThru

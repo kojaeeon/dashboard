@@ -1,14 +1,16 @@
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from nicegui import ui, app as nicegui_app
+from nicegui import ui, run as gui_run, app as nicegui_app
 from app.common.database import Database
 from app.common.markdown_viewer import MermaidRenderer
 from app.common.pipelines import POLL_SECONDS, PipelineMonitor
 from app.menu import build_menu
 from app.theme import apply_theme
 from app.runtime import DEFAULT_PORTABLE_PORT, workspace_root
-from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, pyscript, ai_chat
+from app.script_signals import ScriptSignals
+from app.script_receipts import ReceiptImporter
+from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, scripts, ai_chat
 
 load_dotenv()
 
@@ -27,7 +29,7 @@ def index():
     apply_theme()
     handlers = {}
     theme = db.setting('mermaid_theme', 'default')
-    tabs, md_tab, work_tab, test_tab, backup_tab, schedule_tab, code_gen_tab, mind_map_tab, query_tab, pyscript_tab, ai_tab = build_menu(
+    tabs, md_tab, work_tab, test_tab, backup_tab, schedule_tab, code_gen_tab, mind_map_tab, query_tab, script_tab, ai_tab = build_menu(
         app_theme=db.setting('app_theme', 'light'),
         mermaid_theme=theme if theme in MermaidRenderer.THEMES else 'default',
         mermaid_themes=MermaidRenderer.THEMES,
@@ -49,8 +51,8 @@ def index():
             schedule.render(db)
         with ui.tab_panel(test_tab).classes('p-0'):
             ui_test.render(db)
-        with ui.tab_panel(pyscript_tab).classes('p-0'):
-            pyscript.render()
+        with ui.tab_panel(script_tab).classes('p-0'):
+            scripts.render(db, local=bool(local))
         with ui.tab_panel(backup_tab).classes('p-0'):
             backup.render(db)
         with ui.tab_panel(code_gen_tab).classes('p-0'):
@@ -69,6 +71,13 @@ def run(*, native=False, native_port=DEFAULT_PORTABLE_PORT):
 
     def start_pipeline_monitor():
         nicegui_app.timer(POLL_SECONDS, pipeline_monitor.poll)
+        if os.getenv('DASHBOARD_HOST', '127.0.0.1') in ('127.0.0.1', '::1', 'localhost'):
+            importer = ReceiptImporter(ScriptSignals(db))
+
+            async def import_script_receipts():
+                await gui_run.io_bound(importer.poll)
+
+            nicegui_app.timer(4, import_script_receipts)
 
     nicegui_app.on_startup(start_pipeline_monitor)
     if native:

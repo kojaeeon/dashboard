@@ -35,7 +35,7 @@ Windows 빌드는 GitHub Actions의 **Dashboard Windows portable**에서 실행�
 - Mermaid의 전체화면 아이콘으로 크게 볼 수 있습니다. 확대·축소(10~800%), 100% 초기화, 화면 맞춤은 전체화면 안에서만 제공합니다. 큰 다이어그램은 마우스 왼쪽 버튼으로 잡아 끌어 이동하며, 휠·스크롤바·키보드 스크롤도 사용할 수 있습니다. Ctrl+휠은 확대·축소, Esc 또는 닫기는 문서 복귀입니다.
 - **Work**: ADO 파이프라인 감시 목록을 관리하고 단계별 실행 결과, 실패 로그, Windows 알림을 확인합니다.
 - **UI_TEST**에서 Markdown 시나리오를 실행합니다. [액션과 속성 가이드](docs/ui-test-actions.md)에서 JavaScript 실행과 전체 액션의 YAML 예시를 볼 수 있습니다.
-- **PyScript**: `app/pyscript/` 바로 아래의 Python 파일을 목록에 표시합니다. 제목은 파일 상단의 첫 `#` 설명에서 읽으며, 설명이 없으면 파일명에서 확장자를 뺀 값을 사용합니다. 파일을 추가한 뒤 **새로고침**을 누르세요. 각 행의 **실행**은 인자 없이 `run()`을 별도 프로세스에서 호출하며, 출력과 오류는 그리드 아래에 표시됩니다.
+- **Script**: 신뢰하는 로컬 Python·BAT·CMD·PowerShell 파일을 `app/script/`에 두고 실행할 수 있습니다. 기존 `app/pyscript/`의 Python 파일도 그대로 표시됩니다. Windows 실행 정책은 바꾸지 않습니다.
 - **쿼리조회** — DB2 조회 SQL 입력, 최대 9,999행을 한 그리드에 표시, Markdown 표·CSV 클립보드 복사.
 - **ADO WIQL**: Work의 접기/펼치기 영역에서 Flat WIQL을 실행하고 공통 AG Grid에 결과를 표시합니다(최대 200건).
 - 화면 테마(light/dark)와 Mermaid 테마(default/dark/forest/neutral/base)는 별도로 선택하고 SQLite에 저장합니다. MD 수정 후 '미리보기 갱신'을 누르세요.
@@ -86,7 +86,13 @@ AI 대화 기록·외부 모델 요청에 포함하지 않습니다.
 색인과 메타 저장본은 대시보드 데이터 폴더의 `local-tools/`에 있으며 ZIP 백업과 SFTP 복사
 대상에서 제외됩니다. 문서 본문 색인을 사용할 때는 PC의 디스크 보호 정책을 따르세요.
 
-## PyScript · 영향도분석 ODS
+## Script · 로컬 실행 및 신호 대기함
+
+- Script는 로컬 Dashboard에서만 노출됩니다. Python은 기존과 같이 인자 없는 `run()`을 호출하며 BAT/CMD와 PS1은 Windows에서만 실행됩니다. 실행 출력과 종료 상태는 화면에 표시됩니다.
+- Pi 웹 서비스 환경변수 `KJA_TELEGRAM_SCRIPT_ALIASES`에 **공개 작업키**(예: `ods.prepare,daily.report`)를 설정하면 텔레그램 `/list`에 이 작업키만 표시됩니다. `/run ods.prepare`는 실행을 하지 않고 요청을 보냅니다. PC에서 PicoLink 0.6.2 이상 명령 수신 및 `telegram-watch`가 켜져 있으면 Dashboard가 요청을 정해진 로컬 폴더에서 읽어 SQLite에 추가합니다.
+- **신호 대기함 → 실행 검토**에서 로컬 파일을 선택하고 **확인 후 실행**해야 실행됩니다. 작업키에 파일을 연결해도 다음부터 선택값만 미리 채우며 자동 실행하지 않습니다. 같은 신호는 한 번만 등록되고 파일 경로나 인수는 원격에서 받지 않습니다.
+
+### Script · 영향도분석 ODS
 
 `app/pyscript/impact_analysis_ods.py`의 `SOURCE_MD`를 사용할 MD의 절대경로로 지정합니다.
 기본값은 저장소의 `examples/backup.md`입니다. 기존 백업 MD의 프론트메터에서 설명을 붙일
@@ -98,7 +104,7 @@ files:
     description: 인사 메시지 출력 로직 수정
 ```
 
-**PyScript → 영향도분석 ODS 생성 → 실행**을 누르면 `app/scenario/template/impact_analysis.ods`에
+**Script → 영향도분석 ODS 생성 → 실행**을 누르면 `app/scenario/template/impact_analysis.ods`에
 정의된 영향도분석·상세 시트를 채워 `data/pyscript/`에 저장합니다. 저장 경로는 실행 로그에
 표시됩니다. 파일은 MD에 적은 순서대로 출력되며, 구분은 `수정`이고 설명을 생략하면 빈칸입니다.
 
