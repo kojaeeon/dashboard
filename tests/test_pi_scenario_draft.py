@@ -207,9 +207,6 @@ def test_real_pi_rpc_with_loopback_model(monkeypatch, tmp_path):
     home = tmp_path / 'home'
     profile = home / '.pi' / 'agent'
     profile.mkdir(parents=True)
-    monkeypatch.setenv('HOME', str(home))
-    monkeypatch.setenv('USERPROFILE', str(home))
-    monkeypatch.setenv('PI_CODING_AGENT_DIR', str(profile))
     (profile / 'settings.json').write_text(json.dumps({
         'defaultProvider': 'scenario-smoke', 'defaultModel': 'synthetic-draft',
     }))
@@ -226,7 +223,13 @@ def test_real_pi_rpc_with_loopback_model(monkeypatch, tmp_path):
         targets = inspect_page(start, cfg) if chromium else OBSERVED
         assert targets[0].name == '문서 목차 열기'
         assert not any(x.name == '문서 목차 · Index' for x in targets)
-        draft = generate_draft(pi, '문서 목차를 열고 Index 제목 확인', start, targets)
+        # On Windows Chrome depends on the runner's normal user profile.
+        # Redirect just the Pi child to temporary credentials and settings.
+        with monkeypatch.context() as settings_env:
+            settings_env.setenv('HOME', str(home))
+            settings_env.setenv('USERPROFILE', str(home))
+            settings_env.setenv('PI_CODING_AGENT_DIR', str(profile))
+            draft = generate_draft(pi, '문서 목차를 열고 Index 제목 확인', start, targets)
         if chromium:
             from app.testing.runner import UITestRun
             test = UITestRun(tmp_path / 'evidence')

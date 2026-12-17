@@ -137,8 +137,8 @@ def inspect_page(url, config=None):
                         break
             finally:
                 browser.close()
-    except PlaywrightError:
-        raise ValueError('Playwright로 화면을 읽지 못했어요. 브라우저 엔진과 로그인·주소 이동 없이 바로 열리는 테스트 URL을 확인하세요.') from None
+    except PlaywrightError as exc:
+        raise ValueError('Playwright로 화면을 읽지 못했어요. 브라우저 엔진과 로그인·주소 이동 없이 바로 열리는 테스트 URL을 확인하세요.') from exc
     if not targets:
         raise ValueError('읽을 수 있는 화면 요소를 찾지 못했어요. 로그인 없이 열리는 테스트 페이지를 사용하세요.')
     return tuple(targets)

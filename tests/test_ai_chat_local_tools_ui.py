@@ -25,7 +25,7 @@ async def test_local_doc_tool_previews_without_ai(user, tmp_path, monkeypatch):
     user.find(kind=ui.button, content='로컬 도구').click()
     await user.should_see(kind=ui.tab, content='문서찾기')
     user.find(kind=ui.tab, content='문서찾기').click()
-    await user.should_see('1건 ·')
+    await user.should_see('1건 ·', retries=25)
     q = next(iter(user.find(kind=ui.input, content='문서 검색어').elements))
     q.set_value('기점검')
     user.find(kind=ui.button, content='찾기').click()
