@@ -53,7 +53,7 @@ def index():
         with ui.tab_panel(schedule_tab).classes('p-0'):
             schedule.render(db)
         with ui.tab_panel(test_tab).classes('p-0'):
-            ui_test.render(db)
+            load_ui_draft = ui_test.render(db)
         with ui.tab_panel(script_tab).classes('p-0'):
             scripts.render(db, local=bool(local))
         with ui.tab_panel(backup_tab).classes('p-0'):
@@ -65,7 +65,13 @@ def index():
         with ui.tab_panel(mind_map_tab).classes('p-0'):
             mind_map.render(db)
         with ui.tab_panel(ai_tab).classes('p-0'):
-            ai_chat.render(db, local=bool(local))
+            def stage_ui_draft(content):
+                if not load_ui_draft(content):
+                    return False
+                tabs.set_value(test_tab)
+                return True
+
+            ai_chat.render(db, local=bool(local), stage_scenario=stage_ui_draft)
 
 
 def run(*, native=False, native_port=DEFAULT_PORTABLE_PORT):

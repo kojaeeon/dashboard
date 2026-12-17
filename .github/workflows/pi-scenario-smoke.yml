@@ -1,0 +1,53 @@
+name: Pi Scenario Windows Smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, pi-scenario-check]
+    paths:
+      - 'app/ai_chat/**'
+      - 'app/testing/**'
+      - 'app/pages/ai_chat.py'
+      - 'app/pages/ui_test.py'
+      - 'app/main.py'
+      - 'tests/test_pi_scenario_draft.py'
+      - '.github/workflows/pi-scenario-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Dashboard test dependencies
+        run: python -m pip install ".[dev]"
+      - name: Verify Pi Toolkit and run synthetic localhost workflow
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = Join-Path $env:RUNNER_TEMP 'pi-win-x64.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'pi-scenario-cli'
+          Invoke-WebRequest 'https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-windows-x64.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ebfb395df6253aebf410f1efb27c8bc763d126b525f6a6b0adef6b952e5761cb') { throw 'Pi ZIP SHA-256 mismatch' }
+          Expand-Archive $archive $dir
+          $pi = Get-ChildItem $dir -Recurse -File -Filter pi.exe | Select-Object -First 1
+          if (-not $pi) { throw 'Pi binary not found' }
+          $env:DASHBOARD_TEST_PI = $pi.FullName
+          & $env:DASHBOARD_TEST_PI --version
+          $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          if (-not (Test-Path $chrome)) {
+            python -m playwright install chromium
+            $chrome = (python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()').Trim()
+          }
+          if (-not (Test-Path $chrome)) { throw 'Browser binary not found' }
+          $env:DASHBOARD_TEST_CHROMIUM = $chrome
+          python -m pytest -q tests/test_pi_scenario_draft.py tests/test_ai_chat_local_tools_ui.py

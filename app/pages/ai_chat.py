@@ -17,7 +17,7 @@ from app.ai_chat.picker import search_dialog
 from app.ai_chat.roles import ROLE_CSS, question_preview
 
 
-def render(db, *, local=False):
+def render(db, *, local=False, stage_scenario=None):
     if not local:
         ui.label('AI Chat은 Pico가 연결된 Windows PC의 로컬 대시보드에서만 사용할 수 있어요.')
         return
@@ -326,7 +326,7 @@ def render(db, *, local=False):
         if active is not None or not isinstance(event.args, str):
             return
         command = event.args.partition(' ')[0]
-        if command in ('/문서찾기', '/docs', '/crud'):
+        if command in ('/문서찾기', '/docs', '/crud', '/시나리오'):
             reset_draft()
             await open_tools(event.args)
 
@@ -338,7 +338,7 @@ def render(db, *, local=False):
             if not isinstance(event.args, str) or not event.args.strip():
                 set_status('질문을 입력하세요.')
                 return
-            if event.args.partition(' ')[0] in ('/문서찾기', '/docs', '/crud'):
+            if event.args.partition(' ')[0] in ('/문서찾기', '/docs', '/crud', '/시나리오'):
                 await launch_local(event)
                 return
             question, picked = event.args.strip(), picked_model or ''
@@ -412,7 +412,7 @@ def render(db, *, local=False):
             model_button = ui.button('모델 선택', icon='search',
                                      on_click=lambda: open_models()).props('outline')
             model_name = ui.label('').classes('grow break-all')
-        ui.label('AI 질문: OpenRouter / 선택한 모델 · 로컬 도구는 외부 전송 안 함').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
+        ui.label('AI 질문은 선택한 OpenRouter 모델 사용 · 문서찾기와 CRUD 조회는 로컬 · 시나리오 생성은 Pi 설정 모델 사용').classes('rounded p-2 bg-blue-50 text-blue-900 w-full')
         thread_title = ui.label('새 대화').classes('font-bold')
         transcript = ui.column().classes('ai-chat-transcript w-full')
         submitted = ui.column().classes('ai-turn w-full')
@@ -429,7 +429,7 @@ def render(db, *, local=False):
         async def open_tool_menu():
             await open_tools('/crud')
         ui.button('로컬 도구', icon='build', on_click=open_tool_menu).props('outline dense')
-        open_tools = tools_panel(db)
+        open_tools = tools_panel(db, stage_scenario=stage_scenario)
         goal = ui.element('textarea').props(
             'rows=4 aria-label="질문 입력" placeholder="질문을 입력하세요"'
         ).classes('ai-question-input w-full')
@@ -485,13 +485,13 @@ def render(db, *, local=False):
             event.preventDefault();
             if (event.repeat || event.currentTarget.readOnly) return;
             const draft = event.currentTarget.value;
-            if (['/문서찾기', '/docs', '/crud'].includes(draft.split(' ')[0])) {
+            if (['/문서찾기', '/docs', '/crud', '/시나리오'].includes(draft.split(' ')[0])) {
                 emit(draft);
                 return;
             }
             document.getElementById(SEND_ID)?.click();
         }""".replace('SEND_ID', json.dumps(f'c{send_button.id}')))
-        ui.label('Enter 보내기 · Shift+Enter 줄바꿈 · /문서찾기 · /crud').classes('text-xs text-gray-500')
+        ui.label('Enter 보내기 · Shift+Enter 줄바꿈 · /문서찾기 · /crud · /시나리오').classes('text-xs text-gray-500')
         progress = ui.linear_progress(value=0, show_value=False).classes('w-full')
         progress.set_visibility(False)
 

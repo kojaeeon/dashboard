@@ -382,3 +382,18 @@ def render(db):
     if not restored_document or not load_saved_document(restored_document['id'], remember=False):
         apply_source(scenario_source)
 
+    def stage_draft(content):
+        if session.running:
+            return False
+        target = parse_scenario(content).browser.base_url
+        apply_source(content)
+        # The reviewed draft URL takes priority over any last browser MD's URL.
+        start_urls[DEFAULT_START_URL] = target
+        choose_start_url(DEFAULT_START_URL)
+        file_select.set_value(None)
+        document_picker.set_document(None)
+        message.set_text('Pi 초안을 불러왔어요. 단계와 URL을 확인한 뒤 테스트 실행을 누르세요.')
+        return True
+
+    return stage_draft
+

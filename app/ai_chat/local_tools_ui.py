@@ -521,8 +521,9 @@ def document_card(db):
     return open_docs
 
 
-def tools_panel(db):
-    """Return a handler for allowlisted slash commands; nothing runs through an AI model."""
+def tools_panel(db, *, stage_scenario=None):
+    """Local tools: only the explicit scenario generation button calls Pi."""
+    from app.ai_chat.scenario_ui import scenario_card
     with ui.column().classes('w-full rounded border gap-1') as panel:
         with ui.row().classes('w-full justify-between items-center px-3 pt-2'):
             ui.label('로컬 도구').classes('font-bold')
@@ -530,11 +531,14 @@ def tools_panel(db):
         with ui.tabs().classes('w-full') as tabs:
             crud_tab = ui.tab('DB CRUD 예시')
             docs_tab = ui.tab('문서찾기')
+            scenario_tab = ui.tab('UI 시나리오 만들기')
         with ui.tab_panels(tabs, value=crud_tab).classes('w-full'):
             with ui.tab_panel(crud_tab).classes('p-1'):
                 catalog_card()
             with ui.tab_panel(docs_tab).classes('p-1'):
                 open_docs = document_card(db)
+            with ui.tab_panel(scenario_tab).classes('p-1'):
+                prefill_scenario = scenario_card(db, stage=stage_scenario)
     panel.set_visibility(False)
 
     opening = False
@@ -550,6 +554,9 @@ def tools_panel(db):
                 await open_docs(text.strip())
             finally:
                 opening = False
+        elif key == '/시나리오':
+            tabs.set_value('UI 시나리오 만들기')
+            prefill_scenario(text.strip())
         else:
             tabs.set_value('DB CRUD 예시')
 
