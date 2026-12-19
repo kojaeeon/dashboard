@@ -147,15 +147,22 @@ async def test_binding_manager_add_edit_delete_never_executes(user, tmp_path, mo
     await user.should_see('작업키 · 스크립트 연결 관리')
     element('script-binding-kind').set_value('042731')
     element('script-binding-file').set_value('local:a.py')
+    element('script-binding-auto-run').set_value(True)
     user.find(marker='script-binding-save').click()
     assert store.binding('queue-042731') == 'local:a.py'
+    assert store.auto_run('queue-042731') is True
     mapping = element('script-binding-table')
     assert mapping.rows[0]['work_key'] == '042731'
-    assert mapping.rows[0]['auto_run_label'] == '아니요'
+    assert mapping.rows[0]['auto_run_label'] == '예'
+    assert element('script-signals').rows[0]['auto_run_label'] == '예'
     emit(mapping, 'editbinding', 'queue-042731')
     assert element('script-binding-file').value == 'local:a.py'
+    assert element('script-binding-auto-run').value is True
     element('script-binding-file').set_value('local:b.py')
+    element('script-binding-auto-run').set_value(False)
     user.find(marker='script-binding-save').click()
+    assert store.auto_run('queue-042731') is False
+    assert element('script-binding-table').rows[0]['auto_run_label'] == '아니요'
     user.find(marker='script-binding-close').click()
     assert not calls and store.items()[0]['started_at'] is None
 
