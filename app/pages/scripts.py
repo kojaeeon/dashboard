@@ -47,8 +47,16 @@ def render(db, *, local=False):
         scripts.update()
 
     def refresh_inbox():
+        auto = signals.auto_runs()
+
+        def auto_label(kind):
+            try:
+                return '예' if auto.get(binding_kind(kind)) else '아니요'
+            except ValueError:
+                return '아니요'
+
         data = [dict(item, received_kst=_kst(item['received']), state_label=SIGNAL_STATES[item['state']],
-                     execution_time=_execution_time(item), auto_run_label='아니요')
+                     execution_time=_execution_time(item), auto_run_label=auto_label(item['kind']))
                 for item in signals.items()]
         if data != inbox.rows:
             inbox.rows = data
@@ -141,9 +149,11 @@ def render(db, *, local=False):
         editing = None
 
         def reload():
+            auto = signals.auto_runs()
             mapping.rows = [
                 {'id': kind, 'work_key': display_kind(kind),
-                 'file': choices.get(key, '파일 없음 또는 사용할 수 없음'), 'auto_run_label': '아니요'}
+                 'file': choices.get(key, '파일 없음 또는 사용할 수 없음'),
+                 'auto_run_label': '예' if auto.get(kind) else '아니요'}
                 for kind, key in signals.bindings().items()
             ]
             mapping.update()
@@ -154,6 +164,7 @@ def render(db, *, local=False):
             work_key.enable()
             work_key.set_value('')
             picker.set_value(None)
+            auto_run.set_value(False)
             remove.disable()
 
         def edit(event):
@@ -167,6 +178,7 @@ def render(db, *, local=False):
             work_key.set_value(display_kind(kind))
             work_key.disable()
             picker.set_value(current[kind] if current[kind] in choices else None)
+            auto_run.set_value(signals.auto_run(kind))
             remove.enable()
 
         def save():
@@ -179,11 +191,13 @@ def render(db, *, local=False):
                 if editing is None and kind in signals.bindings():
                     raise ValueError('이미 연결된 작업키예요. 목록에서 수정하세요.')
                 signals.set_binding(kind, key)
+                signals.set_auto_run(kind, bool(auto_run.value))
             except (ValueError, OSError, DatabaseError) as error:
                 ui.notify(str(error), type='warning')
                 return
             reload()
             reset()
+            refresh_inbox()
             ui.notify('작업키 연결을 저장했습니다.')
 
         def delete():
@@ -196,11 +210,14 @@ def render(db, *, local=False):
                 return
             reload()
             reset()
+            refresh_inbox()
             ui.notify('작업키 연결을 해제했습니다.')
 
         with ui.dialog() as dialog, ui.card().classes('w-full max-w-2xl gap-3'):
             ui.label('작업키 · 스크립트 연결 관리').classes('text-lg font-semibold')
-            ui.label('연결만 저장합니다. Pi의 공개 키 목록이나 자동실행 설정은 바꾸지 않습니다.').classes('text-sm')
+            ui.label('자동실행을 켠 작업키는 신호가 도착하면 연결된 파일을 바로 실행합니다. '
+                     '대기 중인 신호도 곧 실행되니, 켜기 전에 대기함을 확인하세요. '
+                     'Pi의 공개 키 목록은 바꾸지 않습니다.').classes('text-sm')
             mapping = ui.table(
                 columns=[column('work_key', '작업키(ID)'), column('file', '스크립트 파일'),
                          column('auto_run_label', '자동실행 여부'), column('action', '관리')],
@@ -213,6 +230,7 @@ def render(db, *, local=False):
             mapping.on('edit-binding', edit)
             work_key = ui.input('작업키(ID)', placeholder='042731').classes('w-full').mark('script-binding-kind')
             picker = ui.select(choices, label='스크립트 파일').classes('w-full').mark('script-binding-file')
+            auto_run = ui.checkbox('자동실행 (신호 도착 시 확인 없이 실행)').mark('script-binding-auto-run')
             with ui.row().classes('w-full justify-end'):
                 ui.button('새 연결', on_click=reset).props('flat')
                 remove = ui.button('연결 해제', on_click=delete).props('flat').mark('script-binding-remove')
@@ -247,7 +265,7 @@ def render(db, *, local=False):
             with ui.row().classes('gap-2'):
                 ui.button('관리', icon='settings', on_click=manage_bindings).props('flat').mark('script-binding-manage')
                 ui.button('새로고침', icon='refresh', on_click=refresh_inbox).props('flat')
-        ui.label('텔레그램 /list → /run <작업키> · 받은 요청은 확인 후 실행').classes('text-sm text-grey-7')
+        ui.label('텔레그램 /list → /run <작업키> · 자동실행 작업키는 도착 즉시 실행, 그 외는 확인 후 실행').classes('text-sm text-grey-7')
         inbox = ui.table(
             columns=[column('kind', '작업키'), column('source', '출처'), column('received_kst', '도착(KST)'),
                      column('state_label', '상태'), column('execution_time', '실행시간 (KST)'),

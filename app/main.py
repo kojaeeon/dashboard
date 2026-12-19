@@ -9,6 +9,7 @@ from app.menu import build_menu
 from app.theme import apply_theme
 from app.runtime import DEFAULT_PORTABLE_PORT, workspace_root
 from app.script_signals import ScriptSignals
+from app.script_auto import run_pending_auto
 from app.script_receipts import ReceiptImporter
 from app.pages import markdown, work, ui_test, backup, schedule, code_gen, mind_map, query, scripts, ai_chat, work_telegram
 
@@ -81,10 +82,17 @@ def run(*, native=False, native_port=DEFAULT_PORTABLE_PORT):
     def start_pipeline_monitor():
         nicegui_app.timer(POLL_SECONDS, pipeline_monitor.poll)
         if os.getenv('DASHBOARD_HOST', '127.0.0.1') in ('127.0.0.1', '::1', 'localhost'):
-            importer = ReceiptImporter(ScriptSignals(db))
+            signals = ScriptSignals(db)
+            importer = ReceiptImporter(signals)
+
+            def import_and_auto_run():
+                importer.poll()
+                # Only bindings marked auto-run in the management screen run;
+                # everything else stays pending for manual review.
+                run_pending_auto(signals)
 
             async def import_script_receipts():
-                await gui_run.io_bound(importer.poll)
+                await gui_run.io_bound(import_and_auto_run)
 
             nicegui_app.timer(4, import_script_receipts)
 

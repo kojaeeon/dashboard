@@ -1,4 +1,5 @@
-"""Trusted local inbox for opaque Script signals. Enqueueing never runs code."""
+"""Trusted local inbox for opaque Script signals. Enqueueing never runs code;
+only bindings the local user marked auto-run are executed by the Dashboard."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +18,7 @@ _UNSAFE_SCRIPT = re.compile(r'[\\/:<>|"*?\x00-\x1f\x7f]')
 _SELECT = ('SELECT id, source, kind, received, state, script, exit_code, started_at, finished_at '
            'FROM dashboard_script_signals')
 _BINDING_PREFIX = 'script.binding.'
+_AUTO_RUN_PREFIX = 'script.auto_run.'
 _NUMERIC = re.compile(r'[0-9]{6}\Z')
 _WIRE_NUMERIC = re.compile(r'queue-([0-9]{6})\Z')
 
@@ -96,14 +98,40 @@ class ScriptSignals:
         self.db.set_setting(_BINDING_PREFIX + binding_kind(kind), script_key)
 
     def remove_binding(self, kind: str) -> None:
+        kind = binding_kind(kind)
         with self.db.connect() as con:
-            con.execute('DELETE FROM settings WHERE key=?', (_BINDING_PREFIX + binding_kind(kind),))
+            con.execute('DELETE FROM settings WHERE key IN (?, ?)',
+                        (_BINDING_PREFIX + kind, _AUTO_RUN_PREFIX + kind))
+
+    def auto_runs(self) -> dict[str, bool]:
+        with self.db.connect() as con:
+            return {row['key'][len(_AUTO_RUN_PREFIX):]: row['value'] == '1' for row in con.execute(
+                "SELECT key, value FROM settings WHERE key GLOB 'script.auto_run.*' ORDER BY key"
+            )}
+
+    def auto_run(self, kind: str) -> bool:
+        try:
+            return self.db.setting(_AUTO_RUN_PREFIX + binding_kind(kind)) == '1'
+        except ValueError:
+            return False
+
+    def set_auto_run(self, kind: str, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise ValueError('자동실행 여부는 참/거짓으로 지정하세요.')
+        self.db.set_setting(_AUTO_RUN_PREFIX + binding_kind(kind), '1' if enabled else '0')
 
     def items(self, limit: int = 100) -> list[dict]:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError('Script signal list limit must be 1–500')
         with self.db.connect() as con:
             rows = con.execute(_SELECT + ' ORDER BY id DESC LIMIT ?', (limit,))
+            return [dict(row) for row in rows]
+
+    def pending(self, limit: int = 100) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError('Script signal list limit must be 1–500')
+        with self.db.connect() as con:
+            rows = con.execute(_SELECT + " WHERE state='pending' ORDER BY id LIMIT ?", (limit,))
             return [dict(row) for row in rows]
 
     def enqueue(self, source: str, kind: str, reference: str) -> int:
