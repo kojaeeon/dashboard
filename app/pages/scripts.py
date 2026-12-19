@@ -3,9 +3,8 @@ from datetime import datetime, timedelta, timezone
 from sqlite3 import Error as DatabaseError
 
 from nicegui import run, ui
-from app.script_receipts import KIND
 from app.script_runner import list_scripts, resolve, run_script
-from app.script_signals import ScriptSignals
+from app.script_signals import ScriptSignals, binding_kind, display_kind
 
 SIGNAL_STATES = {'pending': '대기', 'running': '실행 중', 'succeeded': '완료',
                  'failed': '실패', 'dismissed': '건너뜀'}
@@ -17,6 +16,18 @@ def _kst(value):
         return datetime.fromisoformat(value).astimezone(KST).strftime('%m-%d %H:%M:%S')
     except (ValueError, TypeError, OverflowError):
         return '—'
+
+
+def _execution_time(item):
+    started = item['started_at']
+    label = _kst(started)
+    if label == '—' or not item['finished_at']:
+        return label
+    try:
+        seconds = (datetime.fromisoformat(item['finished_at']) - datetime.fromisoformat(started)).total_seconds()
+        return f'{label} · {seconds:.2f}초' if seconds >= 0 else label
+    except (ValueError, TypeError, OverflowError):
+        return label
 
 
 def render(db, *, local=False):
@@ -36,7 +47,8 @@ def render(db, *, local=False):
         scripts.update()
 
     def refresh_inbox():
-        data = [dict(item, received_kst=_kst(item['received']), state_label=SIGNAL_STATES[item['state']], auto_run_label='아니요')
+        data = [dict(item, received_kst=_kst(item['received']), state_label=SIGNAL_STATES[item['state']],
+                     execution_time=_execution_time(item), auto_run_label='아니요')
                 for item in signals.items()]
         if data != inbox.rows:
             inbox.rows = data
@@ -53,10 +65,10 @@ def render(db, *, local=False):
             resolve(key)
             if signal is not None:
                 signals.claim(signal['id'], entry['name'])
-                if remember and KIND.fullmatch(signal['kind']) and len(signal['kind']) <= 48:
+                if remember:
                     try:
-                        db.set_setting('script.binding.' + signal['kind'], key)
-                    except DatabaseError:
+                        signals.set_binding(signal['kind'], key)
+                    except (ValueError, DatabaseError):
                         ui.notify('작업키 연결을 저장하지 못했습니다.', type='warning')
         except (OSError, ValueError, DatabaseError) as error:
             ui.notify(str(error), type='warning')
@@ -84,6 +96,9 @@ def render(db, *, local=False):
                 signals.finish(signal['id'], success, exit_code)
             refresh_inbox()
 
+    def script_choices():
+        return {k: f"{e['title']} · {e['folder']}/{e['name']}" for k, e in rows.items() if e['enabled']}
+
     async def confirm_run(event):
         if busy or type(event.args) is not int:
             return
@@ -92,8 +107,8 @@ def render(db, *, local=False):
             refresh_inbox()
             return
         refresh_scripts()
-        choices = {k: f"{e['title']} · {e['folder']}/{e['name']}" for k, e in rows.items() if e['enabled']}
-        previous = db.setting('script.binding.' + signal['kind'])
+        choices = script_choices()
+        previous = signals.binding(signal['kind'])
         with ui.dialog() as dialog, ui.card().classes('w-full max-w-lg gap-3'):
             ui.label(f"실행 요청 · {signal['kind']}").classes('text-lg font-semibold')
             ui.label('직접 고른 로컬 파일만 실행합니다. 신호의 내용은 실행 인수로 전달하지 않습니다.')
@@ -120,6 +135,93 @@ def render(db, *, local=False):
     def column(name, label):
         return {'name': name, 'label': label, 'field': name, 'align': 'left', 'sortable': True}
 
+    def manage_bindings():
+        refresh_scripts()
+        choices = script_choices()
+        editing = None
+
+        def reload():
+            mapping.rows = [
+                {'id': kind, 'work_key': display_kind(kind),
+                 'file': choices.get(key, '파일 없음 또는 사용할 수 없음'), 'auto_run_label': '아니요'}
+                for kind, key in signals.bindings().items()
+            ]
+            mapping.update()
+
+        def reset():
+            nonlocal editing
+            editing = None
+            work_key.enable()
+            work_key.set_value('')
+            picker.set_value(None)
+            remove.disable()
+
+        def edit(event):
+            nonlocal editing
+            kind = event.args
+            current = signals.bindings()
+            if not isinstance(kind, str) or kind not in current:
+                reload()
+                return
+            editing = kind
+            work_key.set_value(display_kind(kind))
+            work_key.disable()
+            picker.set_value(current[kind] if current[kind] in choices else None)
+            remove.enable()
+
+        def save():
+            try:
+                kind = editing or binding_kind(work_key.value)
+                key = picker.value
+                if key not in choices:
+                    raise ValueError('로컬 스크립트를 선택하세요.')
+                resolve(key)
+                if editing is None and kind in signals.bindings():
+                    raise ValueError('이미 연결된 작업키예요. 목록에서 수정하세요.')
+                signals.set_binding(kind, key)
+            except (ValueError, OSError, DatabaseError) as error:
+                ui.notify(str(error), type='warning')
+                return
+            reload()
+            reset()
+            ui.notify('작업키 연결을 저장했습니다.')
+
+        def delete():
+            if editing is None:
+                return
+            try:
+                signals.remove_binding(editing)
+            except (ValueError, DatabaseError) as error:
+                ui.notify(str(error), type='warning')
+                return
+            reload()
+            reset()
+            ui.notify('작업키 연결을 해제했습니다.')
+
+        with ui.dialog() as dialog, ui.card().classes('w-full max-w-2xl gap-3'):
+            ui.label('작업키 · 스크립트 연결 관리').classes('text-lg font-semibold')
+            ui.label('연결만 저장합니다. Pi의 공개 키 목록이나 자동실행 설정은 바꾸지 않습니다.').classes('text-sm')
+            mapping = ui.table(
+                columns=[column('work_key', '작업키(ID)'), column('file', '스크립트 파일'),
+                         column('auto_run_label', '자동실행 여부'), column('action', '관리')],
+                rows=[], row_key='id', pagination=8,
+            ).classes('w-full').mark('script-binding-table').props('no-data-label="연결된 작업키가 없습니다."')
+            mapping.add_slot('body-cell-action', """
+                <q-td :props="props"><q-btn flat dense label="수정"
+                  @click.stop="$parent.$emit('edit-binding', props.row.id)" /></q-td>
+            """)
+            mapping.on('edit-binding', edit)
+            work_key = ui.input('작업키(ID)', placeholder='042731').classes('w-full').mark('script-binding-kind')
+            picker = ui.select(choices, label='스크립트 파일').classes('w-full').mark('script-binding-file')
+            with ui.row().classes('w-full justify-end'):
+                ui.button('새 연결', on_click=reset).props('flat')
+                remove = ui.button('연결 해제', on_click=delete).props('flat').mark('script-binding-remove')
+                remove.disable()
+                ui.button('연결 저장', on_click=save).mark('script-binding-save')
+                ui.button('닫기', on_click=dialog.close).props('flat').mark('script-binding-close')
+            reload()
+        dialog.open()
+
     with ui.card().classes('w-full'):
         with ui.row().classes('w-full items-center justify-between'):
             with ui.column().classes('gap-0'):
@@ -142,11 +244,14 @@ def render(db, *, local=False):
     with ui.card().classes('w-full'):
         with ui.row().classes('w-full items-center justify-between'):
             ui.label('신호 대기함').classes('text-lg font-semibold')
-            ui.button('새로고침', icon='refresh', on_click=refresh_inbox).props('flat')
+            with ui.row().classes('gap-2'):
+                ui.button('관리', icon='settings', on_click=manage_bindings).props('flat').mark('script-binding-manage')
+                ui.button('새로고침', icon='refresh', on_click=refresh_inbox).props('flat')
         ui.label('텔레그램 /list → /run <작업키> · 받은 요청은 확인 후 실행').classes('text-sm text-grey-7')
         inbox = ui.table(
             columns=[column('kind', '작업키'), column('source', '출처'), column('received_kst', '도착(KST)'),
-                     column('state_label', '상태'), column('script', '선택한 파일'),
+                     column('state_label', '상태'), column('execution_time', '실행시간 (KST)'),
+                     column('script', '선택한 파일'),
                      column('auto_run_label', '자동실행 여부'), column('action', '처리')],
             rows=[], row_key='id', pagination=10,
         ).classes('w-full').mark('script-signals').props('no-data-label="수신한 신호가 없습니다."')

@@ -9,11 +9,32 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from app.common.database import Database
+from app.script_receipts import KIND
 
 
 _IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
 _UNSAFE_SCRIPT = re.compile(r'[\\/:<>|"*?\x00-\x1f\x7f]')
-_SELECT = 'SELECT id, source, kind, received, state, script, exit_code FROM dashboard_script_signals'
+_SELECT = ('SELECT id, source, kind, received, state, script, exit_code, started_at, finished_at '
+           'FROM dashboard_script_signals')
+_BINDING_PREFIX = 'script.binding.'
+_NUMERIC = re.compile(r'[0-9]{6}\Z')
+_WIRE_NUMERIC = re.compile(r'queue-([0-9]{6})\Z')
+
+
+def binding_kind(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError('6자리 숫자 또는 영문 작업키를 입력하세요.')
+    value = value.strip()
+    if _NUMERIC.fullmatch(value):
+        return 'queue-' + value
+    if len(value) <= 48 and KIND.fullmatch(value):
+        return value
+    raise ValueError('6자리 숫자 또는 유효한 영문 작업키를 입력하세요.')
+
+
+def display_kind(kind: str) -> str:
+    match = _WIRE_NUMERIC.fullmatch(kind)
+    return match[1] if match else kind
 
 
 def _identifier(value: str, label: str) -> str:
@@ -34,6 +55,7 @@ class ScriptSignals:
     def __init__(self, db: Database):
         self.db = db
         with self.db.connect() as con:
+            con.execute('BEGIN IMMEDIATE')
             con.execute("""
                 CREATE TABLE IF NOT EXISTS dashboard_script_signals (
                     id INTEGER PRIMARY KEY,
@@ -47,9 +69,35 @@ class ScriptSignals:
                         CHECK (state IN ('pending','running','succeeded','failed','dismissed')),
                     script TEXT,
                     exit_code INTEGER,
+                    started_at TEXT,
+                    finished_at TEXT,
                     UNIQUE (source, reference)
                 )
             """)
+            columns = {row['name'] for row in con.execute('PRAGMA table_info(dashboard_script_signals)')}
+            if 'started_at' not in columns:
+                con.execute('ALTER TABLE dashboard_script_signals ADD COLUMN started_at TEXT')
+            if 'finished_at' not in columns:
+                con.execute('ALTER TABLE dashboard_script_signals ADD COLUMN finished_at TEXT')
+
+    def bindings(self) -> dict[str, str]:
+        with self.db.connect() as con:
+            return {row['key'][len(_BINDING_PREFIX):]: row['value'] for row in con.execute(
+                "SELECT key, value FROM settings WHERE key GLOB 'script.binding.*' ORDER BY key"
+            )}
+
+    def binding(self, kind: str) -> str:
+        try:
+            return self.db.setting(_BINDING_PREFIX + binding_kind(kind))
+        except ValueError:
+            return ''
+
+    def set_binding(self, kind: str, script_key: str) -> None:
+        self.db.set_setting(_BINDING_PREFIX + binding_kind(kind), script_key)
+
+    def remove_binding(self, kind: str) -> None:
+        with self.db.connect() as con:
+            con.execute('DELETE FROM settings WHERE key=?', (_BINDING_PREFIX + binding_kind(kind),))
 
     def items(self, limit: int = 100) -> list[dict]:
         if type(limit) is not int or not 1 <= limit <= 500:
@@ -82,7 +130,8 @@ class ScriptSignals:
             raise ValueError('Expected a selected standalone script filename')
         with self.db.connect() as con:
             changed = con.execute(
-                "UPDATE dashboard_script_signals SET state='running', script=? "
+                "UPDATE dashboard_script_signals SET state='running', script=?, "
+                "started_at=STRFTIME('%Y-%m-%dT%H:%M:%fZ','now') "
                 "WHERE id=? AND state='pending'",
                 (script, _row_id(id)),
             ).rowcount
@@ -96,7 +145,8 @@ class ScriptSignals:
             raise ValueError('Invalid script exit code')
         with self.db.connect() as con:
             changed = con.execute(
-                "UPDATE dashboard_script_signals SET state=?, exit_code=? WHERE id=? AND state='running'",
+                "UPDATE dashboard_script_signals SET state=?, exit_code=?, "
+                "finished_at=STRFTIME('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND state='running'",
                 ('succeeded' if success else 'failed', exit_code, _row_id(id)),
             ).rowcount
             if changed != 1:

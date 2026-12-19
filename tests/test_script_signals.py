@@ -23,7 +23,7 @@ def test_enqueue_is_idempotent_and_metadata_only(signals):
     assert second > first
     new, original = signals.items()
     assert new['id'] == second and original['id'] == first
-    assert set(original) == {'id', 'source', 'kind', 'received', 'state', 'script', 'exit_code'}
+    assert set(original) == {'id', 'source', 'kind', 'received', 'state', 'script', 'exit_code', 'started_at', 'finished_at'}
     assert original['received'].endswith('Z')
     assert original['kind'] == 'notify'
     assert original['state'] == 'pending' and original['script'] is original['exit_code'] is None
@@ -105,3 +105,23 @@ def test_cli_queue_only_from_dashboard_db_env_and_explicit_path(tmp_path):
                              capture_output=True, text=True)
     assert invalid.returncode == 2
     assert len(ScriptSignals(Database(str(env_db))).items()) == 1
+
+
+def test_existing_database_preserves_history_and_bindings(tmp_path):
+    db = Database(tmp_path / 'old.db')
+    with db.connect() as con:
+        con.execute('CREATE TABLE dashboard_script_signals (id INTEGER PRIMARY KEY, '
+                    'source TEXT, kind TEXT, reference TEXT, received TEXT, state TEXT, '
+                    'script TEXT, exit_code INTEGER, UNIQUE(source, reference))')
+        con.execute("INSERT INTO dashboard_script_signals VALUES "
+                    "(1, 'picolink', 'queue-042731', 'old', '2026-12-01T00:00:00Z', 'succeeded', 'a.py', 0)")
+    db.set_setting('script.binding.queue-042731', 'local:a.py')
+    db.set_setting('another.setting', 'keep')
+    signals = ScriptSignals(db)
+    assert signals.items()[0]['script'] == 'a.py'
+    assert signals.items()[0]['started_at'] is signals.items()[0]['finished_at'] is None
+    assert signals.bindings() == {'queue-042731': 'local:a.py'}
+    signals.remove_binding('042731')
+    assert signals.binding('queue-042731') == ''
+    assert db.setting('another.setting') == 'keep'
+    assert ScriptSignals(db).items()[0]['state'] == 'succeeded'

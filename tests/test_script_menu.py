@@ -105,6 +105,7 @@ async def test_signal_ui_runs_only_after_local_choice_and_confirmation(user, tmp
     assert table.rows[0]['kind'] == 'ods.prepare'
     assert next(c for c in table.columns if c['field'] == 'auto_run_label')['label'] == '자동실행 여부'
     assert table.rows[0]['auto_run_label'] == '아니요'
+    assert table.rows[0]['execution_time'] == '—'
     event = next(handler for handler in table._event_listeners.values()
                  if handler.type.replace('-', '').lower() == 'reviewscriptsignal')
     from nicegui.events import GenericEventArguments, handle_event
@@ -116,3 +117,60 @@ async def test_signal_ui_runs_only_after_local_choice_and_confirmation(user, tmp
     await user.should_see('demo.py · 완료')
     assert calls == ['local:demo.py'] and store.items()[0]['state'] == 'succeeded'
     assert table.rows[0]['auto_run_label'] == '아니요'
+
+
+async def test_binding_manager_add_edit_delete_never_executes(user, tmp_path, monkeypatch):
+    root = workspace(tmp_path, monkeypatch)
+    for name in ('a.py', 'b.py'):
+        (root / name).write_text('def run(): pass\n')
+    db = Database(tmp_path / 'dash.db')
+    store = ScriptSignals(db)
+    signal_id = store.enqueue('picolink', 'queue-042731', 'sig-1-2')
+    calls = []
+    monkeypatch.setattr(page, 'run_script', lambda key: calls.append(key) or ScriptResult(0, 'OK'))
+
+    @ui.page('/mapping-probe')
+    def probe():
+        page.render(db, local=True)
+
+    def element(marker):
+        return next(iter(user.find(marker=marker).elements))
+
+    def emit(table, event_type, args):
+        from nicegui.events import GenericEventArguments, handle_event
+        event = next(e for e in table._event_listeners.values()
+                     if e.type.replace('-', '').lower() == event_type)
+        handle_event(event.handler, GenericEventArguments(sender=table, client=table.client, args=args))
+
+    await user.open('/mapping-probe')
+    user.find(marker='script-binding-manage').click()
+    await user.should_see('작업키 · 스크립트 연결 관리')
+    element('script-binding-kind').set_value('042731')
+    element('script-binding-file').set_value('local:a.py')
+    user.find(marker='script-binding-save').click()
+    assert store.binding('queue-042731') == 'local:a.py'
+    mapping = element('script-binding-table')
+    assert mapping.rows[0]['work_key'] == '042731'
+    assert mapping.rows[0]['auto_run_label'] == '아니요'
+    emit(mapping, 'editbinding', 'queue-042731')
+    assert element('script-binding-file').value == 'local:a.py'
+    element('script-binding-file').set_value('local:b.py')
+    user.find(marker='script-binding-save').click()
+    user.find(marker='script-binding-close').click()
+    assert not calls and store.items()[0]['started_at'] is None
+
+    inbox = element('script-signals')
+    emit(inbox, 'reviewscriptsignal', signal_id)
+    await user.should_see('실행 요청 · queue-042731')
+    assert element('script-signal-script').value == 'local:b.py'
+    assert not calls
+    user.find(marker='script-signal-confirm').click()
+    await user.should_see('b.py · 완료')
+    assert calls == ['local:b.py']
+    assert '초' in inbox.rows[0]['execution_time']
+
+    user.find(marker='script-binding-manage').click()
+    await user.should_see('작업키 · 스크립트 연결 관리')
+    emit(element('script-binding-table'), 'editbinding', 'queue-042731')
+    user.find(marker='script-binding-remove').click()
+    assert store.binding('042731') == '' and calls == ['local:b.py']
