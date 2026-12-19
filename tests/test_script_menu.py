@@ -103,6 +103,8 @@ async def test_signal_ui_runs_only_after_local_choice_and_confirmation(user, tmp
     assert not calls and store.items()[0]['state'] == 'pending'
     table = next(iter(user.find(marker='script-signals').elements))
     assert table.rows[0]['kind'] == 'ods.prepare'
+    assert next(c for c in table.columns if c['field'] == 'auto_run_label')['label'] == '자동실행 여부'
+    assert table.rows[0]['auto_run_label'] == '아니요'
     event = next(handler for handler in table._event_listeners.values()
                  if handler.type.replace('-', '').lower() == 'reviewscriptsignal')
     from nicegui.events import GenericEventArguments, handle_event
@@ -113,3 +115,4 @@ async def test_signal_ui_runs_only_after_local_choice_and_confirmation(user, tmp
     user.find(marker='script-signal-confirm').click()
     await user.should_see('demo.py · 완료')
     assert calls == ['local:demo.py'] and store.items()[0]['state'] == 'succeeded'
+    assert table.rows[0]['auto_run_label'] == '아니요'

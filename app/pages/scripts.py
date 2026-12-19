@@ -36,7 +36,7 @@ def render(db, *, local=False):
         scripts.update()
 
     def refresh_inbox():
-        data = [dict(item, received_kst=_kst(item['received']), state_label=SIGNAL_STATES[item['state']])
+        data = [dict(item, received_kst=_kst(item['received']), state_label=SIGNAL_STATES[item['state']], auto_run_label='아니요')
                 for item in signals.items()]
         if data != inbox.rows:
             inbox.rows = data
@@ -146,7 +146,8 @@ def render(db, *, local=False):
         ui.label('텔레그램 /list → /run <작업키> · 받은 요청은 확인 후 실행').classes('text-sm text-grey-7')
         inbox = ui.table(
             columns=[column('kind', '작업키'), column('source', '출처'), column('received_kst', '도착(KST)'),
-                     column('state_label', '상태'), column('script', '선택한 파일'), column('action', '처리')],
+                     column('state_label', '상태'), column('script', '선택한 파일'),
+                     column('auto_run_label', '자동실행 여부'), column('action', '처리')],
             rows=[], row_key='id', pagination=10,
         ).classes('w-full').mark('script-signals').props('no-data-label="수신한 신호가 없습니다."')
         inbox.add_slot('body-cell-action', """
