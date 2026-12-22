@@ -11,6 +11,7 @@ from app.common.local_library import local_library
 from app.common.document_index import headings
 from app.common.markdown_file import MarkdownFile, normalize_newlines
 from app.common.markdown_templates import TEMPLATES, draft_title, load_template
+from app.runtime import workspace_root
 from app.common.markdown_odt import export_markdown_odt, odt_mermaid_sources, odt_web_image_sources
 
 SAMPLE_PATH = Path(__file__).resolve().parents[2] / 'examples' / 'main-test.md'
@@ -253,7 +254,8 @@ def render(db: Database):
                             batch = urls[start:start + 4]
                             web_images.update(zip(batch, await asyncio.gather(*(fetch_image(url) for url in batch))))
                         payload, missing = await run.io_bound(
-                            export_markdown_odt, content, tuple(images), local.path.parent if local else None, web_images)
+                            export_markdown_odt, content, tuple(images), local.path.parent if local else None,
+                            web_images, image_directory=workspace_root() / 'images')
                         if generation != state['generation']:
                             raise ValueError('문서가 전환되었습니다. 현재 문서를 다시 내보내 주세요.')
                         ui.download.content(payload, filename=f'{name}.odt',
