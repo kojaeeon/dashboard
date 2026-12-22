@@ -161,3 +161,31 @@ def test_saved_local_document_embeds_scoped_absolute_and_backslash_paths(tmp_pat
         base_directory=docs)
     assert missing == 1
     assert len(load(BytesIO(payload)).text.getElementsByType(Image)) == 3
+
+
+def test_odt_matches_preview_for_dot_relative_images(tmp_path):
+    from app.common.markdown_odt import export_markdown_odt
+
+    images = tmp_path / 'static'
+    (images / '001').mkdir(parents=True)
+    (images / 'test.png').write_bytes(_png('blue'))
+    (images / '001' / 'grid.png').write_bytes(_png('green'))
+    docs = tmp_path / 'docs'
+    (docs / 'images').mkdir(parents=True)
+    (docs / 'images' / 'test.png').write_bytes(_png('red'))
+    (docs / 'images' / 'only-local.png').write_bytes(_png('yellow'))
+
+    source = '![popup](./images/test.png)\n![grid](./images/001/grid.png)'
+    for base in (None, docs):
+        payload, missing = export_markdown_odt(source, image_directory=images, base_directory=base)
+        assert missing == 0
+        with ZipFile(BytesIO(payload)) as archive:
+            assert {archive.read(n) for n in archive.namelist() if n.startswith('Pictures/')} == {
+                _png('blue'), _png('green'),
+            }
+
+    payload, missing = export_markdown_odt('![local](./images/only-local.png)',
+                                          image_directory=images, base_directory=docs)
+    assert missing == 0
+    with ZipFile(BytesIO(payload)) as archive:
+        assert [archive.read(n) for n in archive.namelist() if n.startswith('Pictures/')] == [_png('yellow')]

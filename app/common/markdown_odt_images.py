@@ -62,21 +62,32 @@ class OdtImages:
         if not raw or raw.startswith('//'):
             return None
 
-        if not url.scheme and not drive_path and raw.startswith('/images/'):
-            root = self.image_directory
-            candidate = Path(raw.removeprefix('/images/'))
-            if root is None or candidate.anchor or '..' in candidate.parts:
+        # At the Markdown page root, the browser sends all three spellings
+        # to the same static image route. Prefer that file to match PDF output.
+        if not url.scheme and not drive_path:
+            prefix = next((p for p in ('/images/', './images/', 'images/') if raw.startswith(p)), None)
+            if prefix is not None:
+                root = self.image_directory
+                asset = Path(raw.removeprefix(prefix))
+                if root is not None and not asset.anchor:
+                    static_image = self._allowed_image_path(root / asset, root)
+                    if static_image is not None:
+                        return static_image
+                if prefix.startswith('/'):
+                    return None
+
+        root = self.base_directory
+        if root is None:
+            return None
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            if candidate.anchor or url.scheme:
                 return None
             candidate = root / candidate
-        else:
-            root = self.base_directory
-            if root is None:
-                return None
-            candidate = Path(raw)
-            if not candidate.is_absolute():
-                if candidate.anchor or url.scheme:
-                    return None
-                candidate = root / candidate
+        return self._allowed_image_path(candidate, root)
+
+    @staticmethod
+    def _allowed_image_path(candidate, root):
         if not candidate.is_relative_to(root) or '..' in candidate.relative_to(root).parts:
             return None
         if os.name == 'nt' and any(':' in part or Path(part).is_reserved()
