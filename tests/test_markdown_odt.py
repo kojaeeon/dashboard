@@ -122,3 +122,70 @@ def test_odt_marks_unavailable_images_without_linking_to_them(tmp_path):
     body = teletype.extractText(doc.text)
     for alt in ('밖', '깨짐', '원격'):
         assert f'[이미지 불러오기 실패: {alt}]' in body
+
+
+def test_saved_document_embeds_dashboard_static_images_without_original_folder(tmp_path):
+    from app.common.markdown_odt import export_markdown_odt
+
+    images = tmp_path / 'images'
+    images.mkdir()
+    asset = images / '화면 1.png'
+    asset.write_bytes(_png('blue'))
+    (tmp_path / 'outside.png').write_bytes(_png('red'))
+    payload, missing = export_markdown_odt(
+        '# 저장된 문서\n\n![캡처](/images/화면%201.png?rev=2)\n\n'
+        '![외부](/images/%2e%2e/outside.png)\n\n'
+        '![다른 서버](//other.invalid/images/화면%201.png)',
+        image_directory=images)
+    assert missing == 2
+    with ZipFile(BytesIO(payload)) as archive:
+        pictures = [archive.read(path) for path in archive.namelist() if path.startswith('Pictures/')]
+        assert pictures == [asset.read_bytes()]
+
+
+def test_saved_local_document_embeds_scoped_absolute_and_backslash_paths(tmp_path):
+    from app.common.markdown_odt import export_markdown_odt
+
+    docs = tmp_path / 'docs'
+    directory = docs / 'captures'
+    directory.mkdir(parents=True)
+    image = directory / '캡처.png'
+    image.write_bytes(_png('blue'))
+    outside = tmp_path / 'outside.png'
+    outside.write_bytes(_png('red'))
+    payload, missing = export_markdown_odt(
+        f'<img src="{image.as_uri()}" alt="파일 URI">\n\n'
+        f'<img src="{image.as_posix()}" alt="절대경로">\n\n'
+        r'<img src="captures\캡처.png" alt="역슬래시">' '\n\n'
+        f'<img src="{outside.as_uri()}" alt="문서 폴더 밖">',
+        base_directory=docs)
+    assert missing == 1
+    assert len(load(BytesIO(payload)).text.getElementsByType(Image)) == 3
+
+
+def test_odt_matches_preview_for_dot_relative_images(tmp_path):
+    from app.common.markdown_odt import export_markdown_odt
+
+    images = tmp_path / 'static'
+    (images / '001').mkdir(parents=True)
+    (images / 'test.png').write_bytes(_png('blue'))
+    (images / '001' / 'grid.png').write_bytes(_png('green'))
+    docs = tmp_path / 'docs'
+    (docs / 'images').mkdir(parents=True)
+    (docs / 'images' / 'test.png').write_bytes(_png('red'))
+    (docs / 'images' / 'only-local.png').write_bytes(_png('yellow'))
+
+    source = '![popup](./images/test.png)\n![grid](./images/001/grid.png)'
+    for base in (None, docs):
+        payload, missing = export_markdown_odt(source, image_directory=images, base_directory=base)
+        assert missing == 0
+        with ZipFile(BytesIO(payload)) as archive:
+            assert {archive.read(n) for n in archive.namelist() if n.startswith('Pictures/')} == {
+                _png('blue'), _png('green'),
+            }
+
+    payload, missing = export_markdown_odt('![local](./images/only-local.png)',
+                                          image_directory=images, base_directory=docs)
+    assert missing == 0
+    with ZipFile(BytesIO(payload)) as archive:
+        assert [archive.read(n) for n in archive.namelist() if n.startswith('Pictures/')] == [_png('yellow')]

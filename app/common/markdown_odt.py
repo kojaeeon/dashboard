@@ -278,10 +278,11 @@ def odt_web_image_sources(markdown: str) -> list[str]:
     return list(dict.fromkeys(src for src in sources if web_image_url(src)))
 
 
-def export_markdown_odt(markdown: str, mermaid_images=(), base_directory=None, web_images=None) -> tuple[bytes, int]:
+def export_markdown_odt(markdown: str, mermaid_images=(), base_directory=None, web_images=None, *,
+                        image_directory=None) -> tuple[bytes, int]:
     root = _parse(markdown)
     document = OpenDocumentText()
-    images = OdtImages(base_directory, web_images)
+    images = OdtImages(base_directory, web_images, image_directory=image_directory)
     _add_styles(document)
     _blocks(document, document.text, root.children, iter(mermaid_images), images)
     output = BytesIO()
